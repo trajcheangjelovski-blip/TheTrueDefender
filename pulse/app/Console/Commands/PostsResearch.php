@@ -19,7 +19,21 @@ class PostsResearch extends Command
 
     protected $description = 'Web research: for recently PUBLISHED posts, search the open web for other outlets\' coverage and fold their new facts in (freshness updates). Queued DRAFTS are written multi-source up front by posts:synthesize instead. No-op unless a web-search key is configured.';
 
-    public function handle(WebResearcher $researcher, Rewriter $rewriter, SeoOptimizer $seo): int
+    /** One story at a time: runs only when no other story step is using the AI. */
+    public function handle(): int
+    {
+        $code = self::SUCCESS;
+        $ran = \App\Support\StoryPipeline::exclusive('posts:research', function () use (&$code) {
+            $code = (int) $this->laravel->call([$this, 'runStep']);
+        });
+        if (! $ran) {
+            $this->info('Another story step is running (' . (\App\Support\StoryPipeline::activeStep() ?? 'busy') . ') — one story at a time, trying again next run.');
+        }
+
+        return $code;
+    }
+
+    public function runStep(WebResearcher $researcher, Rewriter $rewriter, SeoOptimizer $seo): int
     {
         if (! $researcher->enabled()) {
             $this->info('Web research is disabled (no web-search key set). Nothing to do.');

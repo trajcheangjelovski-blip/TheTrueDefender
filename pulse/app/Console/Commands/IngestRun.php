@@ -23,6 +23,12 @@ class IngestRun extends Command
             return self::SUCCESS;
         }
 
+        if ($why = \App\Support\StoryPipeline::holdIngest()) {
+            $this->info("Ingest waiting: {$why} (one story at a time).");
+
+            return self::SUCCESS;
+        }
+
         // One job per feed on the `ingest` queue; feeds still being processed are
         // skipped by the job's uniqueness lock, so dispatching every minute is safe.
         // Priority section (setting priority_section, default politics) is queued first.

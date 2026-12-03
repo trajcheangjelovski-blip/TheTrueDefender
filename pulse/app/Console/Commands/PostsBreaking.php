@@ -21,7 +21,21 @@ class PostsBreaking extends Command
 
     protected $description = 'Retry the breaking-news fast lane for queued breaking drafts (publish within minutes).';
 
-    public function handle(BreakingPublisher $fastLane): int
+    /** One story at a time: runs only when no other story step is using the AI. */
+    public function handle(): int
+    {
+        $code = self::SUCCESS;
+        $ran = \App\Support\StoryPipeline::exclusive('posts:breaking', function () use (&$code) {
+            $code = (int) $this->laravel->call([$this, 'runStep']);
+        });
+        if (! $ran) {
+            $this->info('Another story step is running (' . (\App\Support\StoryPipeline::activeStep() ?? 'busy') . ') — one story at a time, trying again next run.');
+        }
+
+        return $code;
+    }
+
+    public function runStep(BreakingPublisher $fastLane): int
     {
         $posts = Post::where('status', 'draft')
             ->where('is_breaking', true)

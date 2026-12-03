@@ -83,7 +83,24 @@ class PostsSynthesize extends Command
         return $out;
     }
 
-    public function handle(StorySynthesizer $synth): int
+    /** One story at a time: runs only when no other story step is using the AI. */
+    public function handle(): int
+    {
+        $code = self::SUCCESS;
+        $ran = \App\Support\StoryPipeline::exclusive('posts:synthesize', function () use (&$code) {
+            $code = (int) $this->laravel->call([$this, 'runStep']);
+            if (! $this->option('dry')) {
+                $this->call('posts:promote-queued', ['--per-run' => 1]);
+            }
+        });
+        if (! $ran) {
+            $this->info('Another story step is running (' . (\App\Support\StoryPipeline::activeStep() ?? 'busy') . ') — one story at a time, trying again next run.');
+        }
+
+        return $code;
+    }
+
+    public function runStep(StorySynthesizer $synth): int
     {
         if (! $synth->enabled()) {
             $this->info('Web research (Brave) is disabled — no web-search key set. Nothing to do.');

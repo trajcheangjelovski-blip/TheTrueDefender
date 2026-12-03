@@ -22,7 +22,21 @@ class PostsFixDrafts extends Command
 
     protected $description = 'Reprocess recent ingest drafts (re-fetch + rewrite) and publish the substantial ones; optionally delete stale un-fixable drafts. Runs every 5 min as a fast retry after a failed publish.';
 
-    public function handle(ArticleFetcher $articles, Rewriter $rewriter, ImageService $images, SeoBooster $booster): int
+    /** One story at a time: runs only when no other story step is using the AI. */
+    public function handle(): int
+    {
+        $code = self::SUCCESS;
+        $ran = \App\Support\StoryPipeline::exclusive('posts:fix-drafts', function () use (&$code) {
+            $code = (int) $this->laravel->call([$this, 'runStep']);
+        });
+        if (! $ran) {
+            $this->info('Another story step is running (' . (\App\Support\StoryPipeline::activeStep() ?? 'busy') . ') — one story at a time, trying again next run.');
+        }
+
+        return $code;
+    }
+
+    public function runStep(ArticleFetcher $articles, Rewriter $rewriter, ImageService $images, SeoBooster $booster): int
     {
         $reproCutoff = now()->subHours((float) $this->option('reprocess-hours'));
         $deleteHours = (float) $this->option('delete-hours');

@@ -41,6 +41,10 @@ class IngestSourceJob implements ShouldQueue, ShouldBeUnique
 
     public function handle(IngestService $ingest): void
     {
+        if (\App\Support\StoryPipeline::holdIngest()) {
+            return;   // one story at a time: a story is in progress; ingest:run re-queues later
+        }
+
         $source = IngestSource::find($this->sourceId);
         if (! $source || ! $source->is_active) {
             return;
