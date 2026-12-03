@@ -20,10 +20,8 @@ class Publisher
         // leaves the category icon (posts:backfill-images heals it later).
         $imageId = $post->featured_image;
         if (blank($imageId)) {
-            $prompt = 'Editorial news illustration for a ' . ($post->category?->name ?? 'news')
-                . " story titled: {$post->title}. Photorealistic, tasteful, no text, no logos, no watermarks.";
             try {
-                $imageId = $images->generate($prompt) ?: null;
+                $imageId = $images->forPost($post);   // AI image, or the source photo on a local AI server
             } catch (\Throwable) {
                 $imageId = null;
             }

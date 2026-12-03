@@ -24,7 +24,7 @@ class PostsBackfillImages extends Command
         }
 
         // A post needs healing if it has no image, or its image file is gone.
-        $missing = $query->get(['id', 'title', 'featured_image', 'category_id'])
+        $missing = $query->get(['id', 'title', 'featured_image', 'category_id', 'source_url', 'sources'])
             ->filter(fn (Post $p) => blank($p->featured_image)
                 || ! Storage::disk('public')->exists($p->featured_image))
             ->take($limit);
@@ -37,11 +37,7 @@ class PostsBackfillImages extends Command
 
         foreach ($missing as $post) {
             try {
-                $path = $images->generate(
-                    'Editorial news illustration for a ' . ($post->category?->name ?? 'news')
-                    . ' story titled: ' . $post->title
-                    . '. Photorealistic, tasteful, no text, no logos, no watermarks.'
-                );
+                $path = $images->forPost($post);   // AI image, or the source photo on a local AI server
                 if ($path) {
                     $post->forceFill(['featured_image' => $path])->saveQuietly();
                     $this->info("#{$post->id} image generated.");

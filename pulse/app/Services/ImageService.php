@@ -247,6 +247,47 @@ class ImageService
      * Generate an original image with OpenAI from a text prompt.
      * Returns the stored relative path or null on failure / no key.
      */
+    /**
+     * Featured image for a post: an AI image when an image model is available,
+     * otherwise the best source photo (og:image of the originating article, then
+     * of the other recorded sources), subject to storeFromUrl's quality gate.
+     */
+    public function forPost(\App\Models\Post $post): ?string
+    {
+        $prompt = 'Editorial news illustration for a ' . ($post->category?->name ?? 'news')
+            . " story titled: {$post->title}. Photorealistic, tasteful, no text, no logos, no watermarks.";
+        try {
+            if ($id = $this->generate($prompt)) {
+                return $id;
+            }
+        } catch (\Throwable) {
+            // fall through to the source photo
+        }
+
+        return $this->sourcePhoto($post);
+    }
+
+    /** The first usable photo from the post's source articles (originating report first). */
+    public function sourcePhoto(\App\Models\Post $post): ?string
+    {
+        $urls = [$post->source_url];
+        foreach ((array) $post->sources as $s) {
+            $urls[] = is_array($s) ? ($s['url'] ?? null) : null;
+        }
+        foreach (array_slice(array_values(array_unique(array_filter($urls))), 0, 5) as $url) {
+            try {
+                $page = app(\App\Services\ArticleFetcher::class)->extract($url);
+            } catch (\Throwable) {
+                continue;
+            }
+            if ($id = $this->storeFromUrl($page['image'] ?? null)) {
+                return $id;
+            }
+        }
+
+        return null;
+    }
+
     public function generate(string $prompt): ?string
     {
         if (\App\Support\AiEndpoint::isLocal()) {
