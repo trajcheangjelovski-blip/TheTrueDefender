@@ -264,6 +264,15 @@ class ResearchAnalyst
             return null;
         }
 
+        // A small local model sometimes returns no per-packet verdicts at all. Fill them in
+        // deterministically instead of holding a good story: the originating report (packet 1)
+        // is the story itself; another packet counts as the same event only when it names the
+        // story's main subject (the first "who" entry).
+        if (empty($data['packets'])) {
+            $data['packets'] = self::fallbackPacketVerdicts($data, $packets);
+            $data['packet_verdicts'] = 'auto';
+        }
+
         $data['event_key'] = self::eventKey($data['event'] ?? []);
         $data['section'] = $section;
         $data['model'] = $model;
@@ -272,6 +281,29 @@ class ResearchAnalyst
         $data['packet_urls'] = array_values(array_map(fn ($p) => (string) ($p['url'] ?? ''), $packets));
 
         return $data;
+    }
+
+    /** @return array<int,array{packet:int,same_event:bool,published:string,updated:string,note:string}> */
+    public static function fallbackPacketVerdicts(array $data, array $packets): array
+    {
+        $who = array_values(array_filter(array_map(
+            fn ($w) => trim((string) preg_replace('/\s*\(.*?\)\s*/', ' ', (string) $w)),
+            (array) ($data['event']['who'] ?? [])
+        )));
+        $subject = $who[0] ?? '';
+        $out = [];
+        foreach (array_values($packets) as $i => $pk) {
+            $text = (string) ($pk['text'] ?? $pk['excerpt'] ?? '');
+            $names = $subject !== '' && mb_strlen($subject) >= 4 && stripos($text, $subject) !== false;
+            $same = $i === 0 || $names;
+            $out[] = [
+                'packet' => $i + 1, 'same_event' => $same,
+                'published' => (string) ($pk['published'] ?? $pk['published_at'] ?? ''), 'updated' => '',
+                'note' => 'auto: ' . ($i === 0 ? 'originating report' : ($names ? "names {$subject}" : "does not name {$subject}")),
+            ];
+        }
+
+        return $out;
     }
 
     /**
