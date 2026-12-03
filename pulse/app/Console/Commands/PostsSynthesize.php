@@ -59,7 +59,7 @@ class PostsSynthesize extends Command
 
         $taken = [];
         $out = collect();
-        foreach ($posts->sortByDesc(fn ($p) => \App\Support\StoryRank::rank($p, $slugs[$p->category_id] ?? null)) as $p) {
+        foreach ($posts->sortByDesc(fn ($p) => \App\Support\SectionPriority::bonus($p->category_id) + \App\Support\StoryRank::rank($p, $slugs[$p->category_id] ?? null)) as $p) {
             $slug = $slugs[$p->category_id] ?? '?';
             if ($p->is_breaking) {
                 $out->push($p);   // the fast lane always researches breaking news
@@ -107,6 +107,8 @@ class PostsSynthesize extends Command
             ->limit(200)
             ->get()
             ->filter(fn ($p) => blank($p->web_researched_at) || \App\Services\StorySynthesizer::retryDue($p, 30));
+        // Priority section first (stable sort keeps the score order within each group).
+        $posts = $posts->sortByDesc(fn ($p) => \App\Support\SectionPriority::bonus($p->category_id))->values();
         $posts = $this->slotCandidates($posts)->take($limit)->values();
 
         if ($posts->isEmpty()) {

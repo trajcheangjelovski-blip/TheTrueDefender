@@ -25,7 +25,12 @@ class IngestRun extends Command
 
         // One job per feed on the `ingest` queue; feeds still being processed are
         // skipped by the job's uniqueness lock, so dispatching every minute is safe.
-        $ids = IngestSource::where('is_active', true)->pluck('id');
+        // Priority section (setting priority_section, default politics) is queued first.
+        $prio = \App\Support\SectionPriority::categoryId();
+        $ids = IngestSource::where('is_active', true)
+            ->orderByRaw('CASE WHEN category_id = ? THEN 0 ELSE 1 END', [$prio ?? 0])
+            ->orderBy('id')
+            ->pluck('id');
         foreach ($ids as $id) {
             IngestSourceJob::dispatch($id);
         }

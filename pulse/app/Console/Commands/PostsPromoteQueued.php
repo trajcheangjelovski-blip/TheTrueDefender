@@ -92,7 +92,9 @@ class PostsPromoteQueued extends Command
             $slug = $catSlugs[$p->category_id] ?? null;
             $share = ($slots[$slug] ?? 0) > 0 ? ($open[$slug] ?? 0) / $slots[$slug] : 0;
 
-            return $share * 10000 + \App\Support\StoryRank::rank($p, $slug);
+            $first = ($open[$slug] ?? 0) > 0 ? \App\Support\SectionPriority::bonus($p->category_id) * 10 : 0;
+
+            return $first + $share * 10000 + \App\Support\StoryRank::rank($p, $slug);
         };
 
         $pool = Post::where('status', 'draft')
