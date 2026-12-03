@@ -87,7 +87,9 @@ class AiModels
      */
     public static function available(string $model): bool
     {
-        $ids = Cache::remember('openai-models', now()->addDay(), function () {
+        // Keyed by AI server; a local server's model list is re-read every 5 minutes (models get added/renamed).
+        $local = \App\Support\AiEndpoint::isLocal();
+        $ids = Cache::remember('ai-models:' . md5(\App\Support\AiEndpoint::base()), $local ? now()->addMinutes(5) : now()->addDay(), function () {
             $key = (string) \App\Support\AiEndpoint::key();
             if (blank($key)) {
                 return null;
