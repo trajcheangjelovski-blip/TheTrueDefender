@@ -54,10 +54,14 @@ class IngestService
         // chance from the article page's own published date (checked after fetch);
         // with no date anywhere it is skipped.
         $maxAgeHours = (float) \App\Models\Setting::get('ingest_max_age_hours', 3);
+        $rank = \App\Support\StoryPipeline::enabled();   // ranked queue: score + keep, processBest() picks
         // Story of Hope (human-interest) stays current for days, not hours.
         $freshCutoff = ResearchAnalyst::isHumanInterest($source->category?->slug)
             ? now()->subDays(ResearchAnalyst::HUMAN_INTEREST_DAYS)
             : now()->subHours($maxAgeHours);
+        if ($rank) {
+            $freshCutoff = now()->subHours($maxAgeHours);   // ranked queue: one age limit for every section
+        }
 
         foreach ($items as $item) {
             // Freshness gate: drop stale stories so the site stays current.
@@ -67,7 +71,7 @@ class IngestService
 
             // One story at a time: once a story is in progress (being researched/written,
             // or written and waiting to publish), leave the rest of the feed for later.
-            if (\App\Support\StoryPipeline::holdIngest()) {
+            if (! $rank && \App\Support\StoryPipeline::holdIngest()) {
                 break;
             }
 
@@ -147,6 +151,31 @@ class IngestService
                 }
             }
 
+            // RANKED QUEUE (one story at a time): every fresh story is scored and kept;
+            // processBest() takes the top-ranked one. Nothing is skipped for its score.
+            if ($rank) {
+                $record->update(['status' => 'scored', 'payload' => self::payloadOf($item, $screen)]);
+                continue;
+            }
+
+            if ($this->processItem($source, $item, $record, $screen, $categories, $catList, $freshCutoff)) {
+                $created++;
+            }
+        }
+
+        $source->update(['last_fetched_at' => now()]);
+
+        return $created;
+    }
+
+    /**
+     * Rewrite one feed story and create its draft (queued for research), or skip it
+     * with a recorded reason. Returns true when a post was created.
+     */
+    private function processItem(IngestSource $source, array $item, IngestedItem $record, ?array $screen, $categories, array $catList, $freshCutoff): bool
+    {
+        $section = $source->category?->slug;
+
             try {
                 // Pull the full source article (text for a complete rewrite +
                 // the high-res og:image, far better than the RSS thumbnail).
@@ -165,7 +194,7 @@ class IngestService
                 };
                 if ($skip) {
                     $record->update(['status' => 'skipped', 'error' => $skip]);
-                    continue;
+                    return false;
                 }
                 $item['source_published_at'] = $sourcePublishedAt;
 
@@ -379,16 +408,86 @@ class IngestService
                     }
                 }
 
-                $created++;
+                return true;
             } catch (\Throwable $e) {
                 $record->update(['status' => 'failed', 'error' => $e->getMessage()]);
                 Log::warning("Ingest rewrite failed for item {$record->id}: " . $e->getMessage());
             }
+
+            return false;
+    }
+
+    /** The feed item as stored for the ranked queue. */
+    private static function payloadOf(array $item, ?array $screen): array
+    {
+        $p = array_intersect_key($item, array_flip(['title', 'link', 'guid', 'summary', 'image', 'published_at']));
+        $p['published_at'] = ($item['published_at'] ?? null) ? $item['published_at']->copy()->utc()->toIso8601String() : null;
+        $p['urgent'] = (bool) ($screen['urgent'] ?? false);
+        $p['reason'] = (string) ($screen['reason'] ?? '');
+
+        return $p;
+    }
+
+    private static function payloadDate(IngestedItem $r): ?\Illuminate\Support\Carbon
+    {
+        $at = $r->payload['published_at'] ?? null;
+
+        return $at ? \Illuminate\Support\Carbon::parse($at) : null;
+    }
+
+    /**
+     * RANKED QUEUE: drop waiting stories older than the max age (default 12h), then
+     * take the best one — priority section (politics) first, then highest score,
+     * then newest — and rewrite it into a draft. Outside the publishing window only
+     * stories the screen called urgent are taken. Returns the item processed.
+     */
+    public function processBest(): ?IngestedItem
+    {
+        $maxAge = (float) \App\Models\Setting::get('ingest_max_age_hours', 12);
+        $dropped = 0;
+        foreach (IngestedItem::where('status', 'scored')->get() as $r) {
+            $at = self::payloadDate($r) ?? $r->created_at;
+            if ($at && $at->lt(now()->subHours($maxAge))) {
+                $r->delete();
+                $dropped++;
+            }
+        }
+        if ($dropped) {
+            Log::info("Ranked queue: deleted {$dropped} feed stor" . ($dropped === 1 ? 'y' : 'ies') . " older than {$maxAge}h.");
         }
 
-        $source->update(['last_fetched_at' => now()]);
+        [$start, $end] = \App\Support\DailyCap::window();
+        $now = now($start->getTimezone());
+        $inWindow = $now->gte($start->copy()->subMinutes(30)) && $now->lte($end);
+        $prio = \App\Support\SectionPriority::categoryId();
 
-        return $created;
+        $best = IngestedItem::with('source.category')->where('status', 'scored')->get()
+            ->filter(fn ($r) => $r->source && $r->source->is_active && is_array($r->payload) && filled($r->payload['link'] ?? null))
+            ->filter(fn ($r) => $inWindow || ! empty($r->payload['urgent']))
+            ->sort(fn ($a, $b) => [$a->source->category_id === $prio ? 0 : 1, -(int) $a->editorial_score, -(self::payloadDate($a)?->timestamp ?? 0)]
+                <=> [$b->source->category_id === $prio ? 0 : 1, -(int) $b->editorial_score, -(self::payloadDate($b)?->timestamp ?? 0)])
+            ->first();
+        if (! $best) {
+            return null;
+        }
+
+        $source = $best->source;
+        $item = $best->payload;
+        $item['published_at'] = self::payloadDate($best);
+        $screen = ['score' => (int) $best->editorial_score, 'urgent' => (bool) ($item['urgent'] ?? false), 'reason' => (string) ($item['reason'] ?? '')];
+        $categories = \App\Models\Category::where('is_active', true)->whereNotIn('slug', ['opinion'])->get(['id', 'slug', 'name', 'icon']);
+        $catList = $categories->map(fn ($c) => ['slug' => $c->slug, 'name' => $c->name])->all();
+        $freshCutoff = now()->subHours($maxAge);
+
+        $best->update(['status' => 'pending']);
+        Log::info("Ranked queue: taking item #{$best->id} (score {$best->editorial_score}, {$source->name}): {$best->title}");
+        try {
+            $this->processItem($source, $item, $best, $screen, $categories, $catList, $freshCutoff);
+        } catch (\Throwable $e) {
+            $best->update(['status' => 'failed', 'error' => $e->getMessage()]);
+        }
+
+        return $best->fresh();
     }
 
     /**

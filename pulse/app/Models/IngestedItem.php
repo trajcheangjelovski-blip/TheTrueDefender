@@ -9,12 +9,13 @@ class IngestedItem extends Model
 {
     protected $fillable = [
         'ingest_source_id', 'guid', 'source_url', 'title', 'status', 'post_id', 'error',
-        'embedding', 'editorial_score',
+        'embedding', 'editorial_score', 'payload',
     ];
 
     protected $casts = [
         'embedding' => 'array',
         'editorial_score' => 'integer',
+        'payload' => 'array',
     ];
 
     public function source(): BelongsTo

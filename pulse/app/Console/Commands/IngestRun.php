@@ -23,8 +23,16 @@ class IngestRun extends Command
             return self::SUCCESS;
         }
 
-        if ($why = \App\Support\StoryPipeline::holdIngest()) {
+        if (! \App\Support\StoryPipeline::postNeedingFinish() && ($why = \App\Support\StoryPipeline::holdIngest())) {
             $this->info("Ingest waiting: {$why} (one story at a time).");
+
+            return self::SUCCESS;
+        }
+
+        // Ranked queue (one story at a time): one cycle job scans, scores and takes the best story.
+        if (\App\Support\StoryPipeline::enabled()) {
+            \App\Jobs\IngestCycleJob::dispatch();
+            $this->info('Queued a ranked-queue cycle.');
 
             return self::SUCCESS;
         }

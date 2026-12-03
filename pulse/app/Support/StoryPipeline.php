@@ -56,6 +56,47 @@ class StoryPipeline
         return true;
     }
 
+    /** A post published in the last 12h still missing its image or SEO 80+ (max 3 attempts each). */
+    public static function postNeedingFinish(): ?Post
+    {
+        return Post::where('status', 'published')
+            ->where('published_at', '>=', now()->subHours(12))
+            ->where(fn ($q) => $q->whereNull('featured_image')->orWhere('featured_image', '')
+                ->orWhereNull('seo_score')->orWhere('seo_score', '<', 80))
+            ->orderByDesc('published_at')
+            ->get()
+            ->first(fn ($p) => (int) Cache::get("finish-attempts:{$p->id}", 0) < 3);
+    }
+
+    /** Give live posts their featured image and raise SEO to 80+ (call while holding the lock). */
+    public static function finishPublished(): int
+    {
+        $done = 0;
+        while ($post = self::postNeedingFinish()) {
+            Cache::put("finish-attempts:{$post->id}", (int) Cache::get("finish-attempts:{$post->id}", 0) + 1, now()->addDay());
+            if (blank($post->featured_image)) {
+                try {
+                    if ($id = app(\App\Services\ImageService::class)->forPost($post)) {
+                        $post->forceFill(['featured_image' => $id])->saveQuietly();
+                    }
+                } catch (\Throwable) {
+                }
+            }
+            if ((int) ($post->seo_score ?? 0) < 80) {
+                try {
+                    app(\App\Services\SeoBooster::class)->boost($post->fresh());
+                } catch (\Throwable $e) {
+                    \Illuminate\Support\Facades\Log::warning("Finish post #{$post->id}: SEO boost failed: " . $e->getMessage());
+                }
+            }
+            $post->refresh();
+            \Illuminate\Support\Facades\Log::info("Finish post #{$post->id}: image=" . ($post->featured_image ? 'yes' : 'no') . " seo={$post->seo_score}");
+            $done++;
+        }
+
+        return $done;
+    }
+
     public static function activeStep(): ?string
     {
         return Cache::get(self::ACTIVE);

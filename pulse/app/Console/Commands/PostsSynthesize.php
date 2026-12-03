@@ -91,6 +91,7 @@ class PostsSynthesize extends Command
             $code = (int) $this->laravel->call([$this, 'runStep']);
             if (! $this->option('dry')) {
                 $this->call('posts:promote-queued', ['--per-run' => 1]);
+                \App\Support\StoryPipeline::finishPublished();   // image + SEO 80+ before the next story
             }
         });
         if (! $ran) {
