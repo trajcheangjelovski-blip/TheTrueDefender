@@ -249,7 +249,7 @@ class ImageService
      */
     public function generate(string $prompt): ?string
     {
-        $key = \App\Models\Setting::get('openai_key', config('services.openai.key'));
+        $key = \App\Support\AiEndpoint::openAiKey();
         if (blank($key)) {
             return null;
         }

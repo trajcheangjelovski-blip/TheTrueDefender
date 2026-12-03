@@ -31,7 +31,7 @@ class QuizDaily extends Command
             return self::SUCCESS;
         }
 
-        $key = Setting::get('openai_key', config('services.openai.key'));
+        $key = \App\Support\AiEndpoint::key();
         if (blank($key)) {
             $this->error('No OpenAI key configured.');
 
@@ -68,10 +68,10 @@ class QuizDaily extends Command
     {
         try {
             set_time_limit(90);
-            $res = Http::withToken(trim($key))->timeout(60)
+            $res = Http::withToken(trim($key))->timeout(\App\Support\AiEndpoint::timeout(60))
                 ->retry(2, 1000, \App\Support\OpenAiRetry::when(), throw: false)
                 ->acceptJson()
-                ->post('https://api.openai.com/v1/chat/completions', [
+                ->post(\App\Support\AiEndpoint::url('chat/completions'), [
                     'model' => Setting::get('openai_model', config('services.openai.model')),
                     'messages' => [
                         ['role' => 'system', 'content' =>

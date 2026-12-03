@@ -82,7 +82,7 @@ class Deduplicator
     /** Embed via OpenAI; null when no key or on failure (callers fall back). */
     public function embed(string $text): ?array
     {
-        $key = Setting::get('openai_key', config('services.openai.key'));
+        $key = \App\Support\AiEndpoint::key();
         if (blank($key) || blank($text)) {
             return null;
         }
@@ -91,11 +91,11 @@ class Deduplicator
             set_time_limit(180); // don't let a slow call hit the web server's 30s cap
 
             $response = Http::withToken(trim($key))
-                ->timeout(30)
+                ->timeout(\App\Support\AiEndpoint::timeout(30))
                 ->retry(2, 1000, \App\Support\OpenAiRetry::when(), throw: false)
                 ->acceptJson()
-                ->post('https://api.openai.com/v1/embeddings', [
-                    'model' => 'text-embedding-3-small',
+                ->post(\App\Support\AiEndpoint::url('embeddings'), [
+                    'model' => \App\Support\AiEndpoint::embeddingModel(),
                     'input' => $text,
                 ])
                 ->throw();

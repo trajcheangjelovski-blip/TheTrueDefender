@@ -19,7 +19,7 @@ class StyleLearn extends Command
 
     public function handle(): int
     {
-        $key = Setting::get('openai_key', config('services.openai.key'));
+        $key = \App\Support\AiEndpoint::key();
         if (blank($key)) {
             $this->error('No OpenAI key configured.');
             return self::FAILURE;
@@ -74,10 +74,10 @@ class StyleLearn extends Command
     {
         try {
             set_time_limit(60);
-            $res = Http::withToken(trim($key))->timeout(45)
+            $res = Http::withToken(trim($key))->timeout(\App\Support\AiEndpoint::timeout(45))
                 ->retry(2, 1000, \App\Support\OpenAiRetry::when(), throw: false)
                 ->acceptJson()
-                ->post('https://api.openai.com/v1/chat/completions', [
+                ->post(\App\Support\AiEndpoint::url('chat/completions'), [
                     'model' => Setting::get('openai_model', config('services.openai.model')),
                     'messages' => [
                         ['role' => 'system', 'content' =>

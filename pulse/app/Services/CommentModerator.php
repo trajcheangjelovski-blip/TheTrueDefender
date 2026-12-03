@@ -19,7 +19,7 @@ class CommentModerator
     public function enabled(): bool
     {
         return filter_var(Setting::get('ai_moderation_enabled', true), FILTER_VALIDATE_BOOL)
-            && filled(Setting::get('openai_key', config('services.openai.key')));
+            && filled(\App\Support\AiEndpoint::key());
     }
 
     /**
@@ -49,7 +49,7 @@ class CommentModerator
     /** @return array{0:string,1:string} [decision, reason] */
     private function classify(string $body): array
     {
-        $key = Setting::get('openai_key', config('services.openai.key'));
+        $key = \App\Support\AiEndpoint::key();
         if (! $this->enabled() || blank($key)) {
             return ['review', 'AI moderation unavailable — held for manual review.'];
         }
@@ -81,10 +81,10 @@ class CommentModerator
 
         try {
             $response = Http::withToken(trim($key))
-                ->timeout(30)
+                ->timeout(\App\Support\AiEndpoint::timeout(30))
                 ->retry(2, 1000, \App\Support\OpenAiRetry::when(), throw: false)
                 ->acceptJson()
-                ->post('https://api.openai.com/v1/chat/completions', [
+                ->post(\App\Support\AiEndpoint::url('chat/completions'), [
                     'model' => Setting::get('openai_model', config('services.openai.model')),
                     'messages' => [
                         ['role' => 'system', 'content' => $system],

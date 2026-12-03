@@ -39,7 +39,7 @@ class SeoAnalyzer
         // does have an image — otherwise it unfairly fails the image/alt check.
         $signals['has_featured_image_with_alt'] = $hasFeaturedImage;
 
-        $key = Setting::get('openai_key', config('services.openai.key'));
+        $key = \App\Support\AiEndpoint::key();
         $reason = 'No OpenAI key configured — add one in AI & Ads Settings for AI-powered analysis.';
 
         if (filled($key)) {
@@ -158,10 +158,10 @@ class SeoAnalyzer
         $user = "ON-PAGE SIGNALS (JSON):\n" . json_encode($signals, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
 
         $response = Http::withToken(trim($key))
-            ->timeout(60)
+            ->timeout(\App\Support\AiEndpoint::timeout(60))
             ->retry(2, 1000, \App\Support\OpenAiRetry::when(), throw: false)
             ->acceptJson()
-            ->post('https://api.openai.com/v1/chat/completions', [
+            ->post(\App\Support\AiEndpoint::url('chat/completions'), [
                 'model' => Setting::get('openai_model', config('services.openai.model')),
                 'messages' => [
                     ['role' => 'system', 'content' => $system],

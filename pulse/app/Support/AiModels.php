@@ -88,12 +88,12 @@ class AiModels
     public static function available(string $model): bool
     {
         $ids = Cache::remember('openai-models', now()->addDay(), function () {
-            $key = (string) Setting::get('openai_key', config('services.openai.key'));
+            $key = (string) \App\Support\AiEndpoint::key();
             if (blank($key)) {
                 return null;
             }
             try {
-                return collect(Http::withToken(trim($key))->timeout(15)->get('https://api.openai.com/v1/models')->throw()->json('data', []))
+                return collect(Http::withToken(trim($key))->timeout(15)->get(\App\Support\AiEndpoint::url('models'))->throw()->json('data', []))
                     ->pluck('id')->all();
             } catch (\Throwable $e) {
                 Log::warning('Could not list OpenAI models: ' . $e->getMessage());

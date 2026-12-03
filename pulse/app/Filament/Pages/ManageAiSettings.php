@@ -38,11 +38,16 @@ class ManageAiSettings extends Page implements HasForms
     /** Setting keys this page manages, with sensible defaults. */
     private const KEYS = [
         'openai_key' => null,
-        'openai_model' => 'gpt-5.4-mini',
+        // OpenAI-compatible model server (self-hosted Llama); blank = OpenAI / .env.
+        'ai_base_url' => null,
+        'ai_api_key' => null,
+        'ai_embedding_model' => null,
+        // Model fields default to blank so .env (PULSE_AI_*) decides until set here.
+        'openai_model' => null,
         // Separate models per responsibility (App\Support\AiModels).
-        'research_model' => 'gpt-5.4',
+        'research_model' => null,
         'research_reasoning_effort' => 'medium',
-        'fact_check_model' => 'gpt-5.4',
+        'fact_check_model' => null,
         'fact_check_reasoning_effort' => 'medium',
         // Research & publication safeguards (all ON by default).
         'research_require_event_date' => true,
@@ -128,12 +133,21 @@ class ManageAiSettings extends Page implements HasForms
     public function form(Form $form): Form
     {
         return $form->schema([
-            Section::make('OpenAI')
-                ->description('Powers the AI news rewriting and image generation.')
+            Section::make('AI model (OpenAI or self-hosted Llama)')
+                ->description('Powers the AI news rewriting. Image generation always uses OpenAI (needs the OpenAI key).')
                 ->schema([
                     TextInput::make('openai_key')
                         ->label('API key')->password()->revealable()->autocomplete(false)
                         ->helperText('Stored securely. Leave blank to keep the pipeline in safe stub mode.'),
+                    TextInput::make('ai_base_url')
+                        ->label('Model server URL (OpenAI-compatible)')
+                        ->placeholder(fn () => config('services.openai.base_url') ?: \App\Support\AiEndpoint::OPENAI)
+                        ->helperText(fn () => 'Self-hosted Llama, e.g. http://10.0.0.2:11434/v1 for Ollama. Blank = use .env (AI_BASE_URL) or OpenAI. In use: ' . \App\Support\AiEndpoint::baseUrl()),
+                    TextInput::make('ai_api_key')
+                        ->label('Model server key')->password()->revealable()->autocomplete(false)
+                        ->helperText('Only for a self-hosted server that requires a key. The OpenAI key is never sent there.'),
+                    TextInput::make('ai_embedding_model')->label('Embedding model (duplicate detection)')
+                        ->placeholder(fn () => \App\Support\AiEndpoint::embeddingModel()),
                     TextInput::make('openai_model')->label('Article writing model')->placeholder('gpt-5.4-mini')
                         ->helperText(fn () => 'Writes and fixes articles (and small utility calls). In use: ' . \App\Support\AiModels::writer() . '. Keep the mini model — research and fact-checking have their own models below.'),
                     TextInput::make('openai_image_model')->label('Image model')->placeholder('dall-e-3'),

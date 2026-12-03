@@ -20,7 +20,7 @@ class Rewriter
      */
     public function rewrite(array $item, string $categoryName, string $sourceName, array $categories = []): array
     {
-        $key = Setting::get('openai_key', config('services.openai.key'));
+        $key = \App\Support\AiEndpoint::key();
 
         if (blank($key)) {
             return $this->stub($item);
@@ -41,7 +41,7 @@ class Rewriter
      */
     public function classifyCategory(string $title, string $body, array $categories): ?string
     {
-        $key = Setting::get('openai_key', config('services.openai.key'));
+        $key = \App\Support\AiEndpoint::key();
         $slugs = array_column($categories, 'slug');
         if (blank($key) || empty($slugs)) {
             return null;
@@ -57,10 +57,10 @@ class Rewriter
 
         try {
             set_time_limit(60);
-            $response = Http::withToken(trim($key))->timeout(30)
+            $response = Http::withToken(trim($key))->timeout(\App\Support\AiEndpoint::timeout(30))
                 ->retry(2, 1000, \App\Support\OpenAiRetry::when(), throw: false)
                 ->acceptJson()
-                ->post('https://api.openai.com/v1/chat/completions', [
+                ->post(\App\Support\AiEndpoint::url('chat/completions'), [
                     'model' => Setting::get('openai_model', config('services.openai.model')),
                     'messages' => [
                         ['role' => 'system', 'content' => "Classify the article into EXACTLY ONE category slug:\n{$lines}\nWhen both political and US-domestic, prefer politics."],
@@ -100,7 +100,7 @@ class Rewriter
      */
     public function score(string $title, string $summary, ?string $section = null): array
     {
-        $key = Setting::get('openai_key', config('services.openai.key'));
+        $key = \App\Support\AiEndpoint::key();
         if (blank($key)) {
             return ['score' => 100, 'urgent' => false, 'reason' => 'scoring disabled (no key)', 'failed' => true];
         }
@@ -148,10 +148,10 @@ class Rewriter
 
         try {
             set_time_limit(30);
-            $response = Http::withToken(trim($key))->timeout(25)
+            $response = Http::withToken(trim($key))->timeout(\App\Support\AiEndpoint::timeout(25))
                 ->retry(1, 800, \App\Support\OpenAiRetry::when(), throw: false)
                 ->acceptJson()
-                ->post('https://api.openai.com/v1/chat/completions', [
+                ->post(\App\Support\AiEndpoint::url('chat/completions'), [
                     'model' => Setting::get('openai_model', config('services.openai.model')),
                     'messages' => [
                         ['role' => 'system', 'content' => $system],
@@ -248,7 +248,7 @@ class Rewriter
      */
     public function mergeSource(string $existingTitle, string $existingBody, string $newSourceText, string $newSourceName): ?string
     {
-        $key = Setting::get('openai_key', config('services.openai.key'));
+        $key = \App\Support\AiEndpoint::key();
         if (blank($key) || blank(trim(strip_tags($newSourceText)))) {
             return null;
         }
@@ -282,10 +282,10 @@ class Rewriter
             $user = "EXISTING ARTICLE TITLE: {$existingTitle}\n\nEXISTING ARTICLE BODY:\n{$existingBody}\n\n"
                 . "NEW REPORT (from {$newSourceName}):\n" . Str::limit(strip_tags($newSourceText), 6000, '');
 
-            $response = Http::withToken(trim($key))->timeout(90)
+            $response = Http::withToken(trim($key))->timeout(\App\Support\AiEndpoint::timeout(90))
                 ->retry(2, 1000, \App\Support\OpenAiRetry::when(), throw: false)
                 ->acceptJson()
-                ->post('https://api.openai.com/v1/chat/completions', [
+                ->post(\App\Support\AiEndpoint::url('chat/completions'), [
                     'model' => Setting::get('openai_model', config('services.openai.model')),
                     'messages' => [
                         ['role' => 'system', 'content' => $system],
@@ -636,10 +636,10 @@ class Rewriter
         }
 
         $response = Http::withToken(trim($key))
-            ->timeout(90)
+            ->timeout(\App\Support\AiEndpoint::timeout(90))
             ->retry(2, 1000, \App\Support\OpenAiRetry::when(), throw: false) // transient blips only
             ->acceptJson()
-            ->post('https://api.openai.com/v1/chat/completions', [
+            ->post(\App\Support\AiEndpoint::url('chat/completions'), [
                 'model' => Setting::get('openai_model', config('services.openai.model')),
                 'messages' => [
                     ['role' => 'system', 'content' => $system],
@@ -741,10 +741,10 @@ class Rewriter
 
         try {
             $response = Http::withToken(trim($key))
-                ->timeout(90)
+                ->timeout(\App\Support\AiEndpoint::timeout(90))
                 ->retry(2, 1000, \App\Support\OpenAiRetry::when(), throw: false)
                 ->acceptJson()
-                ->post('https://api.openai.com/v1/chat/completions', [
+                ->post(\App\Support\AiEndpoint::url('chat/completions'), [
                     'model' => Setting::get('openai_model', config('services.openai.model')),
                     'messages' => [
                         ['role' => 'system', 'content' => $system],

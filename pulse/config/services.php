@@ -39,6 +39,14 @@ return [
     // with a safe stub rewriter until you're ready to enable live rewriting.
     'openai' => [
         'key' => env('OPENAI_API_KEY'),
+        // OpenAI-compatible server for all text calls. Default: OpenAI itself.
+        // Self-hosted Llama (Ollama / llama.cpp / vLLM): e.g. http://10.0.0.2:11434/v1
+        'base_url' => env('AI_BASE_URL', 'https://api.openai.com/v1'),
+        // Bearer key for that server (only used when base_url is not OpenAI; blank = none).
+        'server_key' => env('AI_API_KEY'),
+        'embedding_model' => env('AI_EMBEDDING_MODEL', 'text-embedding-3-small'),
+        // Minimum per-call HTTP timeout in seconds (raise for slow CPU-only models).
+        'min_timeout' => (int) env('AI_MIN_TIMEOUT', 0),
         // Article WRITING model (and the default for small utility calls).
         'model' => env('PULSE_AI_MODEL', 'gpt-5.4-mini'),
         // Research analysis and independent fact-checking — separate, stronger model.

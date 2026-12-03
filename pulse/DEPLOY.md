@@ -132,6 +132,36 @@ The admin shows an **SEO score** for every post and page, and (once connected) t
   Search Console only has data for pages that have been indexed and received Google
   impressions, so rankings appear a few days after launch.
 
+## 11. Self-hosted Llama instead of OpenAI
+
+All text AI calls (writing, research, fact-check, SEO, tags, moderation, quizzes,
+polls) go to any **OpenAI-compatible** server — Ollama, llama.cpp `llama-server`
+or vLLM — when `AI_BASE_URL` is set (or Admin → AI & Ads Settings → *Model server URL*).
+
+```bash
+# .env — example for Ollama on the model server
+AI_BASE_URL=http://MODEL_SERVER_IP:11434/v1
+AI_API_KEY=                      # only if the server requires a key
+PULSE_AI_MODEL=<llama model tag>
+PULSE_AI_RESEARCH_MODEL=<llama model tag>
+PULSE_AI_FACT_CHECK_MODEL=<llama model tag>
+PULSE_AI_RESEARCH_REASONING=none
+PULSE_AI_FACT_CHECK_REASONING=none
+AI_EMBEDDING_MODEL=nomic-embed-text   # `ollama pull nomic-embed-text` for duplicate detection
+AI_MIN_TIMEOUT=600                    # CPU-only servers are slow
+```
+
+Then `docker compose up -d` (config is re-cached on boot). If the admin page already
+stored model names (e.g. `gpt-5.4-mini`), clear or change them there — saved
+settings win over `.env`.
+
+- The OpenAI key is **never** sent to the Llama server. If it is still set, image
+  generation keeps using OpenAI (DALL·E); without it, images fall back to source photos.
+- Watermark checking sends images to the model; a text-only Llama can't do it and
+  each check fails safe as "not branded" (logged).
+- The model port must be reachable from this app's server only — allow it in the
+  model server's firewall for the app server's IP, never for the whole internet.
+
 ## Notes & troubleshooting
 
 - **No domain yet?** Set `APP_DOMAIN=:80` in `.env` to serve over plain HTTP on the
