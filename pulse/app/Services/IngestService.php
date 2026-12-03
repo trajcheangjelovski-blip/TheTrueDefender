@@ -65,6 +65,12 @@ class IngestService
                 continue;
             }
 
+            // One story at a time: once a story is in progress (being researched/written,
+            // or written and waiting to publish), leave the rest of the feed for later.
+            if (\App\Support\StoryPipeline::holdIngest()) {
+                break;
+            }
+
             // Dedupe: skip any article we've already ingested (from ANY feed),
             // matched on the article URL with tracking/query params stripped.
             // Feeds like BBC rotate params (?at_campaign=…) on every fetch, so the
