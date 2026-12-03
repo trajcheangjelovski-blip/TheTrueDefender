@@ -105,6 +105,8 @@ class AiModels
         });
 
         // No usable list (not fetched, or empty) = can't judge here; the call itself fails loudly.
-        return ! is_array($ids) || $ids === [] || in_array($model, $ids, true);
+        // Ollama lists untagged models as "name:latest".
+        return ! is_array($ids) || $ids === [] || in_array($model, $ids, true)
+            || (! str_contains($model, ':') && in_array($model . ':latest', $ids, true));
     }
 }
