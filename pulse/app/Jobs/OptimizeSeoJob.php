@@ -18,7 +18,7 @@ class OptimizeSeoJob implements ShouldQueue
 
     public int $tries = 2;
 
-    public int $timeout = 180;
+    public int $timeout = 1800; // local AI on CPU can take a long time
 
     /** @param 'post'|'page' $type */
     public function __construct(

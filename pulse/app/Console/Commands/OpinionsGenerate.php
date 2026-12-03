@@ -26,7 +26,7 @@ class OpinionsGenerate extends Command
     ];
     public function handle(ImageService $images): int
     {
-        $key = Setting::get('openai_key', config('services.openai.key'));
+        $key = \App\Support\AiEndpoint::key();
         if (blank($key)) {
             $this->error('No OpenAI key configured.');
 
@@ -165,7 +165,7 @@ class OpinionsGenerate extends Command
     /** @return array{title:string,excerpt:string,body:string}|null */
     private function write(string $sourceTitle, string $sourceExcerpt, string $key): ?array
     {
-        set_time_limit(120);
+        \App\Support\AiEndpoint::timeLimit(120);
         $site = config('app.name', 'TheTrueDefender');
         $custom = Setting::get('ai_instructions');
         $angle = $this->nextAngle();
@@ -208,7 +208,7 @@ class OpinionsGenerate extends Command
             $r = Http::withToken(trim($key))->timeout(90)
                 ->retry(2, 1000, \App\Support\OpenAiRetry::when(), throw: false)
                 ->acceptJson()
-                ->post('https://api.openai.com/v1/chat/completions', [
+                ->post(\App\Support\AiEndpoint::url('chat/completions'), [
                     'model' => Setting::get('openai_model', config('services.openai.model')),
                     'messages' => [
                         ['role' => 'system', 'content' => $system],

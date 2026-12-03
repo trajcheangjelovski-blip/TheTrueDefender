@@ -56,7 +56,7 @@ class AiClient
 
     public function enabled(): bool
     {
-        return filled(Setting::get('openai_key', config('services.openai.key')));
+        return filled(\App\Support\AiEndpoint::key());
     }
 
     /**
@@ -88,7 +88,7 @@ class AiClient
                 return null;
             }
         }
-        $key = Setting::get('openai_key', config('services.openai.key'));
+        $key = \App\Support\AiEndpoint::key();
         if (blank($key)) {
             $this->lastError = 'no OpenAI key configured';
 
@@ -98,11 +98,11 @@ class AiClient
 
         try {
             $this->attempts++;
-            set_time_limit($timeout + 30);
+            \App\Support\AiEndpoint::timeLimit($timeout + 30);
             $response = Http::withToken(trim($key))->timeout($timeout)
                 ->retry($this->maxCalls === null ? 2 : 1, 1500, \App\Support\OpenAiRetry::when(), throw: false)
                 ->acceptJson()
-                ->post('https://api.openai.com/v1/chat/completions', [
+                ->post(\App\Support\AiEndpoint::url('chat/completions'), [
                     'model' => $model,
                     // GPT-5.x reasoning models: research / fact-check send an effort level
                     // (verified against Chat Completions 2026-10-19); the writer sends none.

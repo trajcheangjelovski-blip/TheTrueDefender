@@ -249,13 +249,16 @@ class ImageService
      */
     public function generate(string $prompt): ?string
     {
-        $key = \App\Models\Setting::get('openai_key', config('services.openai.key'));
+        if (\App\Support\AiEndpoint::isLocal()) {
+            return null; // no image model on a local CPU server: callers fall back to the source photo
+        }
+        $key = \App\Support\AiEndpoint::key();
         if (blank($key)) {
             return null;
         }
 
         try {
-            set_time_limit(300); // image generation is slow — never hit the 30s web cap
+            \App\Support\AiEndpoint::timeLimit(300); // image generation is slow — never hit the 30s web cap
 
             $model = \App\Models\Setting::get('openai_image_model', config('services.openai.image_model', 'dall-e-3'));
 
@@ -279,7 +282,7 @@ class ImageService
                 ->timeout(180)
                 ->retry(2, 1000, \App\Support\OpenAiRetry::when(), throw: false)
                 ->acceptJson()
-                ->post('https://api.openai.com/v1/images/generations', $params)
+                ->post(\App\Support\AiEndpoint::url('images/generations'), $params)
                 ->throw()
                 ->json();
 

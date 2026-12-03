@@ -26,7 +26,7 @@ class PostsSeoBoost extends Command
         $sleep = max(0, (int) $this->option('sleep'));
         $dry = (bool) $this->option('dry');
 
-        if (blank(Setting::get('openai_key', config('services.openai.key')))) {
+        if (blank(\App\Support\AiEndpoint::key())) {
             $this->error('No OpenAI key configured — aborting.');
             return self::FAILURE;
         }

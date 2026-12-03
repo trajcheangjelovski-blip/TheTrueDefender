@@ -58,7 +58,7 @@ services:
     build: .
     restart: unless-stopped
     env_file: .env
-    command: php artisan queue:work --tries=3 --sleep=3 --max-time=3600
+    command: php artisan queue:work --tries=3 --timeout=1800 --sleep=3 --max-time=3600
     volumes:
       - .:/var/www/html
     depends_on:
@@ -72,7 +72,7 @@ services:
     image: dailypulse-app
     restart: unless-stopped
     env_file: .env
-    command: php artisan queue:work redis-ingest --queue=ingest --tries=1 --timeout=600 --sleep=2 --max-time=3600
+    command: php artisan queue:work redis-ingest --queue=ingest --tries=1 --timeout=3600 --sleep=2 --max-time=3600
     deploy:
       replicas: 3
     volumes:

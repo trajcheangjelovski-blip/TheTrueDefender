@@ -38,6 +38,9 @@ class ManageAiSettings extends Page implements HasForms
     /** Setting keys this page manages, with sensible defaults. */
     private const KEYS = [
         'openai_key' => null,
+        'ai_base_url' => null,
+        'local_ai_model' => null,
+        'local_embedding_model' => null,
         'openai_model' => 'gpt-5.4-mini',
         // Separate models per responsibility (App\Support\AiModels).
         'research_model' => 'gpt-5.4',
@@ -128,12 +131,20 @@ class ManageAiSettings extends Page implements HasForms
     public function form(Form $form): Form
     {
         return $form->schema([
-            Section::make('OpenAI')
-                ->description('Powers the AI news rewriting and image generation.')
+            Section::make('AI engine')
+                ->description('Powers the AI news rewriting. OpenAI or a local OpenAI-compatible model (Ollama).')
                 ->schema([
                     TextInput::make('openai_key')
                         ->label('API key')->password()->revealable()->autocomplete(false)
                         ->helperText('Stored securely. Leave blank to keep the pipeline in safe stub mode.'),
+                    TextInput::make('ai_base_url')->label('AI server URL')
+                        ->placeholder('https://api.openai.com/v1')
+                        ->helperText(fn () => 'Any OpenAI-compatible server. Local model on this server: http://host.docker.internal:11434/v1 (no API key needed). In use: ' . \App\Support\AiEndpoint::base()),
+                    TextInput::make('local_ai_model')->label('Local model')
+                        ->placeholder('qwen3.5:9b-q8_0')
+                        ->helperText('Used for OpenAI model names when the AI server is local.'),
+                    TextInput::make('local_embedding_model')->label('Local embedding model (duplicates)')
+                        ->placeholder('qwen3-embedding:0.6b'),
                     TextInput::make('openai_model')->label('Article writing model')->placeholder('gpt-5.4-mini')
                         ->helperText(fn () => 'Writes and fixes articles (and small utility calls). In use: ' . \App\Support\AiModels::writer() . '. Keep the mini model — research and fact-checking have their own models below.'),
                     TextInput::make('openai_image_model')->label('Image model')->placeholder('dall-e-3'),

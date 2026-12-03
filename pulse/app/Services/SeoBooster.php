@@ -28,7 +28,7 @@ class SeoBooster
      */
     public function boost(Post $post): int
     {
-        $key = Setting::get('openai_key', config('services.openai.key'));
+        $key = \App\Support\AiEndpoint::key();
         if (blank($key)) {
             return (int) ($post->seo_score ?? 0);
         }
@@ -106,7 +106,7 @@ class SeoBooster
         $response = Http::withToken(trim($key))->timeout(90)
             ->retry(2, 1000, \App\Support\OpenAiRetry::when(), throw: false)
             ->acceptJson()
-            ->post('https://api.openai.com/v1/chat/completions', [
+            ->post(\App\Support\AiEndpoint::url('chat/completions'), [
                 'model' => Setting::get('openai_model', config('services.openai.model')),
                 'messages' => [
                     ['role' => 'system', 'content' => $system],

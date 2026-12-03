@@ -20,7 +20,7 @@ class Rewriter
      */
     public function rewrite(array $item, string $categoryName, string $sourceName, array $categories = []): array
     {
-        $key = Setting::get('openai_key', config('services.openai.key'));
+        $key = \App\Support\AiEndpoint::key();
 
         if (blank($key)) {
             return $this->stub($item);
@@ -41,7 +41,7 @@ class Rewriter
      */
     public function classifyCategory(string $title, string $body, array $categories): ?string
     {
-        $key = Setting::get('openai_key', config('services.openai.key'));
+        $key = \App\Support\AiEndpoint::key();
         $slugs = array_column($categories, 'slug');
         if (blank($key) || empty($slugs)) {
             return null;
@@ -56,11 +56,11 @@ class Rewriter
         $lines = collect($categories)->map(fn ($c) => "- {$c['slug']}: " . ($hints[$c['slug']] ?? $c['name']))->implode("\n");
 
         try {
-            set_time_limit(60);
+            \App\Support\AiEndpoint::timeLimit(60);
             $response = Http::withToken(trim($key))->timeout(30)
                 ->retry(2, 1000, \App\Support\OpenAiRetry::when(), throw: false)
                 ->acceptJson()
-                ->post('https://api.openai.com/v1/chat/completions', [
+                ->post(\App\Support\AiEndpoint::url('chat/completions'), [
                     'model' => Setting::get('openai_model', config('services.openai.model')),
                     'messages' => [
                         ['role' => 'system', 'content' => "Classify the article into EXACTLY ONE category slug:\n{$lines}\nWhen both political and US-domestic, prefer politics."],
@@ -100,7 +100,7 @@ class Rewriter
      */
     public function score(string $title, string $summary, ?string $section = null): array
     {
-        $key = Setting::get('openai_key', config('services.openai.key'));
+        $key = \App\Support\AiEndpoint::key();
         if (blank($key)) {
             return ['score' => 100, 'urgent' => false, 'reason' => 'scoring disabled (no key)', 'failed' => true];
         }
@@ -147,11 +147,11 @@ class Rewriter
         }
 
         try {
-            set_time_limit(30);
+            \App\Support\AiEndpoint::timeLimit(30);
             $response = Http::withToken(trim($key))->timeout(25)
                 ->retry(1, 800, \App\Support\OpenAiRetry::when(), throw: false)
                 ->acceptJson()
-                ->post('https://api.openai.com/v1/chat/completions', [
+                ->post(\App\Support\AiEndpoint::url('chat/completions'), [
                     'model' => Setting::get('openai_model', config('services.openai.model')),
                     'messages' => [
                         ['role' => 'system', 'content' => $system],
@@ -248,13 +248,13 @@ class Rewriter
      */
     public function mergeSource(string $existingTitle, string $existingBody, string $newSourceText, string $newSourceName): ?string
     {
-        $key = Setting::get('openai_key', config('services.openai.key'));
+        $key = \App\Support\AiEndpoint::key();
         if (blank($key) || blank(trim(strip_tags($newSourceText)))) {
             return null;
         }
 
         try {
-            set_time_limit(120);
+            \App\Support\AiEndpoint::timeLimit(120);
             $system = <<<SYS
             You are a news editor. You have an EXISTING article and a NEW report from
             another outlet about the SAME story. Produce an updated version of the
@@ -285,7 +285,7 @@ class Rewriter
             $response = Http::withToken(trim($key))->timeout(90)
                 ->retry(2, 1000, \App\Support\OpenAiRetry::when(), throw: false)
                 ->acceptJson()
-                ->post('https://api.openai.com/v1/chat/completions', [
+                ->post(\App\Support\AiEndpoint::url('chat/completions'), [
                     'model' => Setting::get('openai_model', config('services.openai.model')),
                     'messages' => [
                         ['role' => 'system', 'content' => $system],
@@ -495,7 +495,7 @@ class Rewriter
     private function viaOpenAI(array $item, string $categoryName, string $sourceName, string $key, array $categories = []): array
     {
         // AI calls can outlive the web server's 30s limit — extend per call.
-        set_time_limit(180);
+        \App\Support\AiEndpoint::timeLimit(180);
 
         $site = config('app.name', 'TheTrueDefender');
         $custom = Setting::get('ai_instructions'); // your custom editorial guidance, taught in the admin
@@ -639,7 +639,7 @@ class Rewriter
             ->timeout(90)
             ->retry(2, 1000, \App\Support\OpenAiRetry::when(), throw: false) // transient blips only
             ->acceptJson()
-            ->post('https://api.openai.com/v1/chat/completions', [
+            ->post(\App\Support\AiEndpoint::url('chat/completions'), [
                 'model' => Setting::get('openai_model', config('services.openai.model')),
                 'messages' => [
                     ['role' => 'system', 'content' => $system],
@@ -732,7 +732,7 @@ class Rewriter
      */
     private function expandBody(string $currentBody, string $fullText, string $key, int $minWords): ?string
     {
-        set_time_limit(120);
+        \App\Support\AiEndpoint::timeLimit(120);
         $system = \App\Support\EditorialPolicy::forPrompt() . "\n\n=== THIS TASK ===\n"
             . "Develop the draft only where the supplied reporting contains useful facts or context that it omits. "
             . "The publishing length guide is {$minWords} words, but do not pad or invent facts to reach it. "
@@ -744,7 +744,7 @@ class Rewriter
                 ->timeout(90)
                 ->retry(2, 1000, \App\Support\OpenAiRetry::when(), throw: false)
                 ->acceptJson()
-                ->post('https://api.openai.com/v1/chat/completions', [
+                ->post(\App\Support\AiEndpoint::url('chat/completions'), [
                     'model' => Setting::get('openai_model', config('services.openai.model')),
                     'messages' => [
                         ['role' => 'system', 'content' => $system],

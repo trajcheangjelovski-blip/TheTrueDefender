@@ -18,7 +18,7 @@ Schedule::command('ingest:run')->everyMinute()->withoutOverlapping(5);
 
 // Breaking fast lane retry: a breaking draft that couldn't clear the bar at ingest
 // (other outlets hadn't covered it yet) is retried every minute for up to 3 hours.
-Schedule::command('posts:breaking')->everyMinute()->withoutOverlapping(5);
+Schedule::command('posts:breaking')->everyMinute()->withoutOverlapping(240)->runInBackground();
 
 // Slot filling for REGULAR stories (only breaking news publishes straight from
 // ingest): every 10 minutes, if the pacing gap has passed, the section with the
@@ -26,29 +26,29 @@ Schedule::command('posts:breaking')->everyMinute()->withoutOverlapping(5);
 // queued story wins it (StoryRank: final score + coverage + verified − age). Best
 // story per slot, not first-come. DailyCap keeps 2 slots for breaking news and
 // spreads the rest across 07:00–22:00 New York (~75 min apart at 15/day).
-Schedule::command('posts:promote-queued --per-run=1')->everyTenMinutes()->withoutOverlapping(10);
+Schedule::command('posts:promote-queued --per-run=1')->everyTenMinutes()->withoutOverlapping(240)->runInBackground();
 
 // Research-first synthesis (the new content model's writer): for queued drafts,
 // Brave-search other outlets and write the article under the editorial policy
 // BEFORE promotion, so it can clear the multi-source publish bar. Runs ahead of
 // promote-queued. No-op until a web-search (Brave) key is configured.
-Schedule::command('posts:synthesize --limit=5')->everyTenMinutes()->withoutOverlapping(12);
+Schedule::command('posts:synthesize --limit=5')->everyTenMinutes()->withoutOverlapping(240)->runInBackground();
 
 // Freshness updates: for recently PUBLISHED posts, fold in any later coverage.
 // No-op until a web-search key is configured, so it is safe to schedule now.
-Schedule::command('posts:research --limit=4')->everyFifteenMinutes()->withoutOverlapping(12);
+Schedule::command('posts:research --limit=4')->everyFifteenMinutes()->withoutOverlapping(240)->runInBackground();
 
 // Self-healing: fix any published post with a missing/broken image — INCLUDING
 // opinion columns / manual posts (--all), which have no source_url and were
 // previously skipped, so an image-gen hiccup on those now heals automatically.
-Schedule::command('posts:backfill-images --all --limit=3')->everyTenMinutes()->withoutOverlapping(15);
+Schedule::command('posts:backfill-images --all --limit=3')->everyTenMinutes()->withoutOverlapping(240)->runInBackground();
 
 // Fast draft recovery (every 5 min): the inline ingest fix already publishes new
 // stories at full length in real time, but if one slips to draft (transient AI/
 // fetch hiccup) this retries it — re-fetch + rewrite and publish within ~5 min of
 // the failure. Capped at 4 attempts/post so un-fixable pages (video/no-text) stop
 // retrying. No deletion here. Only ever touches AI-ingested drafts.
-Schedule::command('posts:fix-drafts --reprocess-hours=3')->everyFiveMinutes()->withoutOverlapping(10);
+Schedule::command('posts:fix-drafts --reprocess-hours=3')->everyFiveMinutes()->withoutOverlapping(240)->runInBackground();
 
 // All clock-anchored jobs below run on New York time (config('app.display_timezone')),
 // the site's official US editorial timezone — so "daily" means a US calendar day and

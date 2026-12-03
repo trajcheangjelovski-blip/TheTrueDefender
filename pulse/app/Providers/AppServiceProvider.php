@@ -20,6 +20,9 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        // AI calls to a local OpenAI-compatible server (Ollama): model mapping, no thinking, long timeouts.
+        \Illuminate\Support\Facades\Http::globalMiddleware(\App\Support\AiEndpoint::middleware());
+
         // The "admin" role bypasses every permission check (super admin).
         Gate::before(fn ($user) => $user->hasRole('admin') ? true : null);
 

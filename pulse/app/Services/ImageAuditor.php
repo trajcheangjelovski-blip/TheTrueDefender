@@ -28,7 +28,7 @@ class ImageAuditor
      */
     public function inspect(string $relativePath): array
     {
-        $key = Setting::get('openai_key', config('services.openai.key'));
+        $key = \App\Support\AiEndpoint::key();
         $abs = Storage::disk('public')->path($relativePath);
 
         if (blank($key) || ! is_file($abs)) {
@@ -36,7 +36,7 @@ class ImageAuditor
         }
 
         try {
-            set_time_limit(120);
+            \App\Support\AiEndpoint::timeLimit(120);
             $mime = str_ends_with($abs, '.png') ? 'image/png' : 'image/jpeg';
             $b64 = base64_encode(file_get_contents($abs));
 
@@ -44,7 +44,7 @@ class ImageAuditor
                 ->timeout(60)
                 ->retry(2, 1000, \App\Support\OpenAiRetry::when(), throw: false)
                 ->acceptJson()
-                ->post('https://api.openai.com/v1/chat/completions', [
+                ->post(\App\Support\AiEndpoint::url('chat/completions'), [
                     'model' => Setting::get('openai_model', config('services.openai.model')),
                     'messages' => [[
                         'role' => 'user',

@@ -25,7 +25,7 @@ class IngestSourceJob implements ShouldQueue, ShouldBeUnique
 
     public int $tries = 1;
 
-    public int $timeout = 600;
+    public int $timeout = 3600; // local AI on CPU can take a long time
 
     public int $uniqueFor = 900;
 
