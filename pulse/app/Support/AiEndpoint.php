@@ -26,11 +26,62 @@ final class AiEndpoint
 {
     public const OPENAI = 'https://api.openai.com/v1';
 
+    /**
+     * The AI server in use: the primary one (setting ai_primary_url, e.g. a GPU PC
+     * over Tailscale) while it answers and has the site's model, otherwise the
+     * normal AI server URL (the local Ollama on this host). Checked once a minute.
+     */
     public static function base(): string
+    {
+        $primary = self::primary();
+        if ($primary !== null && self::primaryUp($primary)) {
+            return $primary;
+        }
+
+        return self::fallback();
+    }
+
+    /** The normal AI server (setting ai_base_url) — the fallback when the primary is off. */
+    public static function fallback(): string
     {
         $url = trim((string) (Setting::get('ai_base_url') ?: config('services.openai.base_url', self::OPENAI)));
 
         return rtrim($url !== '' ? $url : self::OPENAI, '/');
+    }
+
+    public static function primary(): ?string
+    {
+        $url = trim((string) Setting::get('ai_primary_url'));
+
+        return $url !== '' ? rtrim($url, '/') : null;
+    }
+
+    /**
+     * Is the primary Ollama reachable and does it have the site's model? Plain curl
+     * (not the Http client) so the AI middleware is not re-entered. Cached 60 s.
+     */
+    public static function primaryUp(string $url): bool
+    {
+        return (bool) \Illuminate\Support\Facades\Cache::remember('ai-primary-up:' . md5($url), 60, function () use ($url) {
+            $root = preg_replace('#/v1$#', '', $url);
+            $ch = curl_init($root . '/api/tags');
+            curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 3, CURLOPT_TIMEOUT => 5]);
+            $body = curl_exec($ch);
+            $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+            if ($code !== 200 || ! is_string($body)) {
+                return false;
+            }
+            $want = self::localModel();
+            foreach ((array) (json_decode($body, true)['models'] ?? []) as $m) {
+                $name = (string) ($m['name'] ?? '');
+                if ($name === $want || $name === $want . ':latest') {
+                    return true;
+                }
+            }
+
+            return false;
+        });
     }
 
     public static function url(string $path): string

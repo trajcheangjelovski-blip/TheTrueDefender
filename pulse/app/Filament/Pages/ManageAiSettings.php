@@ -39,6 +39,7 @@ class ManageAiSettings extends Page implements HasForms
     private const KEYS = [
         'openai_key' => null,
         'ai_base_url' => null,
+        'ai_primary_url' => null,
         'local_ai_model' => null,
         'local_embedding_model' => null,
         'openai_model' => 'gpt-5.4-mini',
@@ -140,6 +141,9 @@ class ManageAiSettings extends Page implements HasForms
                     TextInput::make('ai_base_url')->label('AI server URL')
                         ->placeholder('https://api.openai.com/v1')
                         ->helperText(fn () => 'Any OpenAI-compatible server. Local model on this server: http://host.docker.internal:11434/v1 (no API key needed). In use: ' . \App\Support\AiEndpoint::base()),
+                    TextInput::make('ai_primary_url')->label('Primary AI server (GPU PC)')
+                        ->placeholder('http://100.x.x.x:11434/v1')
+                        ->helperText(fn () => 'Optional. Used first while it answers and has the local model; otherwise the AI server URL above is used. Status: ' . (\App\Support\AiEndpoint::primary() === null ? 'not set' : (\App\Support\AiEndpoint::primaryUp(\App\Support\AiEndpoint::primary()) ? 'online, in use' : 'offline, using the fallback'))),
                     TextInput::make('local_ai_model')->label('Local model')
                         ->placeholder('qwen3.5:9b-q8_0')
                         ->helperText('Used for OpenAI model names when the AI server is local.'),

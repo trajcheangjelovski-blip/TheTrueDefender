@@ -44,11 +44,13 @@ class PostsPromoteQueued extends Command
                 $dropped = Post::where('status', 'draft')
                     ->whereNotNull('source_url')
                     ->where('created_at', '<', now()->subHours($deleteHours))
+                    ->where('updated_at', '<', now()->subHours(3))   // never a draft being worked on now
                     ->delete();
             }
             if ($expireHours > 0) {
                 $expired = Post::where('status', 'draft')->whereNotNull('queued_at')
                     ->where('queued_at', '<', now()->subHours($expireHours))
+                    ->where('updated_at', '<', now()->subHours(3))
                     ->update(['queued_at' => null]);
             }
         }
