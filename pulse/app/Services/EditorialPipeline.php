@@ -316,6 +316,13 @@ EDITOR NOTE: " . $opts['note'] : ''),
             $fc = $this->checker->check($ai, $draft['headline'], $draft['body'], $sources, $asOf, false, $research);
         }
 
+        // Fix passes used up: remove the sentences the fact-check still blocks on (if that
+        // leaves a clean article), instead of holding the story.
+        if ($fc['verdict'] !== 'ready' && ($trimmed = \App\Support\FlaggedClaimRemover::apply($draft, $fc, $sources, $research))) {
+            [$draft, $fc] = $trimmed;
+            Log::info('Fact-check: removed ' . count($fc['auto_removed']) . ' unverified sentence(s); article now ready.');
+        }
+
         return [$draft, $fc];
     }
 

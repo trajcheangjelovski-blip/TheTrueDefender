@@ -41,11 +41,11 @@ class StoryPipeline
 
             return true;
         }
-        $lock = Cache::lock(self::LOCK, 3600);
+        $lock = Cache::lock(self::LOCK, 14400);
         if (! $lock->get()) {
             return false;
         }
-        Cache::put(self::ACTIVE, $name, 3600);
+        Cache::put(self::ACTIVE, $name, 14400);
         try {
             $fn();
         } finally {
