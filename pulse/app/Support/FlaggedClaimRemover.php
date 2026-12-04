@@ -31,28 +31,41 @@ class FlaggedClaimRemover
         foreach ((array) ($fc['unverified'] ?? []) as $c) {
             $claims[] = (string) $c;
         }
-        $claims = array_values(array_unique(array_filter(array_map(fn ($c) => self::norm($c), $claims), fn ($c) => mb_strlen($c) >= 4)));
+        $claims = array_values(array_unique(array_filter(array_map(fn ($c) => self::cleanClaim($c), $claims), fn ($c) => mb_strlen($c) >= 4)));
         if ($claims === []) {
             return null;
         }
 
         $body = (string) ($draft['body'] ?? '');
-        $plain = self::norm(strip_tags($body));
-        foreach ($claims as $c) {
-            if (! str_contains($plain, $c)) {
-                return null;   // a blocking claim we cannot locate exactly: stay held
+        $splitter = '/(?<=[.!?]|[.!?]["\x{201D}\x{2019}])\s+(?=["\x{201C}\x{2018}]?[A-Z0-9])/u';
+
+        // Every blocking claim must hit at least one sentence (word for word, or for a
+        // described claim most of its key words), and at most 2 sentences per claim.
+        $hits = array_fill_keys(array_keys($claims), 0);
+        preg_match_all('#<p\b[^>]*>(.*?)</p>#is', $body, $paras);
+        foreach ($paras[1] as $inner) {
+            foreach (preg_split($splitter, $inner) as $sentence) {
+                foreach ($claims as $k => $c) {
+                    if (self::hits(self::norm(strip_tags($sentence)), $c)) {
+                        $hits[$k]++;
+                    }
+                }
+            }
+        }
+        foreach ($hits as $n) {
+            if ($n === 0 || $n > 2) {
+                return null;   // a claim we cannot locate (or that is spread everywhere): stay held
             }
         }
 
         $removed = [];
-        $out = preg_replace_callback('#<p\b([^>]*)>(.*?)</p>#is', function ($m) use ($claims, &$removed) {
-            $sentences = preg_split('/(?<=[.!?]|[.!?]["\x{201D}\x{2019}])\s+(?=["\x{201C}\x{2018}]?[A-Z0-9])/u', $m[2]);
+        $out = preg_replace_callback('#<p\b([^>]*)>(.*?)</p>#is', function ($m) use ($claims, $splitter, &$removed) {
             $keep = [];
-            foreach ($sentences as $s) {
+            foreach (preg_split($splitter, $m[2]) as $s) {
                 $text = self::norm(strip_tags($s));
                 $hit = false;
                 foreach ($claims as $c) {
-                    if (str_contains($text, $c)) {
+                    if (self::hits($text, $c)) {
                         $hit = true;
                         break;
                     }
@@ -66,13 +79,6 @@ class FlaggedClaimRemover
 
             return $keep ? '<p' . $m[1] . '>' . trim(implode(' ', $keep)) . '</p>' : '';
         }, $body);
-
-        $stillThere = self::norm(strip_tags((string) $out));
-        foreach ($claims as $c) {
-            if (str_contains($stillThere, $c)) {
-                return null;   // e.g. the claim sits in a heading or list: stay held
-            }
-        }
 
         // The trimmed article must pass the deterministic checks on its own.
         $again = array_merge(
@@ -98,6 +104,38 @@ class FlaggedClaimRemover
         ]);
 
         return [$draft, $fc];
+    }
+
+    private static function cleanClaim(string $c): string
+    {
+        $c = self::norm($c);
+        $c = preg_replace('/\s*(\.\.\.|\x{2026})\s*$/u', '', $c);
+        $c = preg_replace('/^(\.\.\.|\x{2026})\s*/u', '', $c);
+        $c = preg_split('/\s+\(|,\s+as\s+|;\s+/u', $c)[0];
+
+        return trim($c, " \t\"'.,");
+    }
+
+    /** Exact containment, or (for a described claim) at least 60% of its key words, min. 3. */
+    private static function hits(string $sentence, string $claim): bool
+    {
+        if (str_contains($sentence, $claim)) {
+            return true;
+        }
+        preg_match_all('/[\p{L}\p{N}]{4,}/u', $claim, $w);
+        $stop = ['that', 'this', 'with', 'from', 'were', 'have', 'been', 'their', 'which', 'article', 'sources', 'source', 'specific', 'states', 'stated', 'claim', 'only', 'mention'];
+        $words = array_values(array_unique(array_diff($w[0], $stop)));
+        if (count($words) < 3) {
+            return false;
+        }
+        $found = 0;
+        foreach ($words as $x) {
+            if (str_contains($sentence, $x)) {
+                $found++;
+            }
+        }
+
+        return $found / count($words) >= 0.6;
     }
 
     private static function norm(string $s): string
