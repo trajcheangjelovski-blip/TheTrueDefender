@@ -421,7 +421,8 @@ class Rewriter
             . "- change_summary: one or two sentences on what you changed and why (revision/fix modes; otherwise \"\").\n"
             . $this->recentPhrasingToAvoid();
 
-        $user = $task . "\n\nWORKING HEADLINE: " . ($brief['title'] ?? '') . "\nSECTION: " . ($brief['category'] ?? 'news');
+        $user = $task . "\n\nWORKING HEADLINE: " . ($brief['title'] ?? '') . "\nSECTION: " . ($brief['category'] ?? 'news')
+            . "\n\n" . \App\Support\NewsCalendar::block();
         // The research desk's VERIFIED package (gpt-5.4): the writer works from it rather than
         // researching on its own — facts, dates, quotes and the angle come from here, and the
         // packets below are the evidence behind them (for exact wording and links).
@@ -656,7 +657,8 @@ class Rewriter
             $user = 'SOURCE PUBLISHED: ' . \Illuminate\Support\Carbon::instance($published)->setTimezone($tz)->format('l, F j, Y g:i A T')
                 . "\nTODAY: " . now($tz)->format('l, F j, Y g:i A T')
                 . "\nLead with the newest verified development in the source. Give earlier events their dates as background; "
-                . "never present them as new, and never call something \"breaking\" or \"today\" unless the source shows it happened today.\n\n"
+                . "never present them as new, and never call something \"breaking\" or \"today\" unless the source shows it happened today.\n"
+                . \App\Support\NewsCalendar::block() . "\n\n"
                 . $user;
         }
         if (filled($fullText)) {

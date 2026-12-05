@@ -164,6 +164,7 @@ class ResearchAnalyst
 
         Today is {$now->format('l, F j, Y g:i A T')}.{$sectionRule}
         SYS;
+        $system .= "\n" . \App\Support\NewsCalendar::block($now);
 
         $user = "STORY WE FOUND: {$post->title}\nSOURCE: {$post->source_url}"
             . "\nSource published: " . ($sourcePub ? $sourcePub->format('Y-m-d g:i A T') : 'not stated')

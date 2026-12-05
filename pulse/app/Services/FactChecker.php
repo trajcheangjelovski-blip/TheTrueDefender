@@ -185,7 +185,8 @@ class FactChecker
 
         $user = "HEADLINE: {$title}\n\nARTICLE:\n" . Str::limit($article, 9000, '')
             . ($research ? "\n\n=== RESEARCH PACKAGE (event identity) ===\n" . \App\Services\ResearchAnalyst::identityBlock($research) . \App\Services\ResearchAnalyst::developingBlock($research) : '')
-            . "\n\n=== SOURCE EXCERPTS ==={$evidence}";
+            . "\n\n=== SOURCE EXCERPTS ==={$evidence}"
+            . "\n\n" . \App\Support\NewsCalendar::block();
 
         $data = $ai->json('fact_check', $system, $user, [
             'claims_checked' => ['type' => 'integer'],

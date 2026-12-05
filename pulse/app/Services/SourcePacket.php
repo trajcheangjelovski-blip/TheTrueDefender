@@ -169,7 +169,9 @@ class SourcePacket
     public static function datesMentioned(string $text, $publishedAt): array
     {
         try {
-            $pub = filled($publishedAt) ? \Illuminate\Support\Carbon::parse((string) $publishedAt)->startOfDay() : null;
+            // The publication day in the newsroom's time zone: 9 p.m. Saturday in New York is already Sunday in UTC.
+            $pub = filled($publishedAt) ? \Illuminate\Support\Carbon::parse((string) $publishedAt)
+                ->setTimezone(config('app.display_timezone', 'America/New_York'))->startOfDay() : null;
         } catch (\Throwable) {
             $pub = null;
         }
@@ -200,11 +202,16 @@ class SourcePacket
         if (preg_match('/\byesterday\b/i', $plain)) {
             $add($pub->copy()->subDay()->toDateString(), 'yesterday', 'relative');
         }
-        if (preg_match_all('/\b(?:last|on|this past|earlier this)\s+(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i', $plain, $m, PREG_SET_ORDER)) {
+        // "on Saturday" / "this past Saturday" in a story published on a Saturday is that same day
+        // (news copy names the weekday even for today's events); only "last Saturday" is strictly before.
+        if (preg_match_all('/\b(last|on|this past|earlier this)\s+(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i', $plain, $m, PREG_SET_ORDER)) {
             foreach ($m as $x) {
-                $target = $days[strtolower($x[1])];
+                $target = $days[strtolower($x[2])];
                 $d = $pub->copy();
-                for ($k = 0; $k < 8 && ($k === 0 || (int) $d->dayOfWeek !== $target); $k++) {
+                if (strtolower($x[1]) === 'last') {
+                    $d->subDay();
+                }
+                for ($k = 0; $k < 7 && (int) $d->dayOfWeek !== $target; $k++) {
                     $d->subDay();
                 }
                 $add($d->toDateString(), $x[0], 'relative');

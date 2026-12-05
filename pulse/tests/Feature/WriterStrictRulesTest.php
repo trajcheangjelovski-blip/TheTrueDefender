@@ -58,6 +58,7 @@ class WriterStrictRulesTest extends TestCase
         $this->assertNotNull($out);
         $this->assertStringContainsString('STRICT FACT RULES', $prompts['system']);
         $this->assertStringContainsString('Never add a first', $prompts['system']);
+        $this->assertStringContainsString('CALENDAR (', $prompts['user']);
         if ($mode === 'fix') {
             $this->assertStringContainsString('never replace it with another detail', $prompts['user']);
         }
