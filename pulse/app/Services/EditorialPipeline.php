@@ -259,13 +259,19 @@ EDITOR NOTE: " . $opts['note'] : ''),
         return $ok;
     }
 
-    /** Fix passes allowed after the first fact-check (stage 7 retry limit). */
-    private const MAX_FIX_PASSES = 2;
+    /**
+     * Fix passes allowed after the first fact-check (stage 7 retry limit): setting
+     * max_fix_passes, default 2, capped at 6. Each pass is one writer call + one re-check.
+     */
+    public static function maxFixPasses(): int
+    {
+        return max(0, min(6, (int) Setting::get('max_fix_passes', 2)));
+    }
 
     /**
      * Fact-check the draft; while it has fact-check findings (critical OR minor)
      * or breaks an originality rule, run a targeted fix pass and check again —
-     * at most MAX_FIX_PASSES times. A pass that can't be produced stops the loop.
+     * at most maxFixPasses() times. A pass that can't be produced stops the loop.
      *
      * @return array{0:array,1:array} [draft, fact_check]
      */
@@ -273,7 +279,7 @@ EDITOR NOTE: " . $opts['note'] : ''),
     {
         $fc = $this->checker->check($ai, $draft['headline'], $draft['body'], $sources, $asOf, false, $research);
 
-        for ($pass = 1; $pass <= self::MAX_FIX_PASSES; $pass++) {
+        for ($pass = 1, $max = self::maxFixPasses(); $pass <= $max; $pass++) {
             $probe = new Post(['title' => $draft['headline'], 'body' => $draft['body'], 'excerpt' => $draft['excerpt'] ?? null]);
             if ($post) {
                 $probe->id = $post->id;
