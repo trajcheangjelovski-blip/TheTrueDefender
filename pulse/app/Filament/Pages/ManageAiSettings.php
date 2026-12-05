@@ -82,6 +82,7 @@ class ManageAiSettings extends Page implements HasForms
         'web_search_provider' => 'brave',
         'web_search_key' => null,
         'web_search_cx' => null,
+        'searxng_url' => null,
         'social_x' => null,
         'social_facebook' => null,
         'social_youtube' => null,
@@ -306,6 +307,10 @@ class ManageAiSettings extends Page implements HasForms
                         ->label('Google search-engine ID (cx)')->autocomplete(false)
                         ->placeholder('Only for Google Programmable Search')
                         ->helperText('Leave blank for Brave.'),
+                    TextInput::make('searxng_url')
+                        ->label('Self-hosted SearXNG URL (free, tried first)')->autocomplete(false)
+                        ->placeholder('http://host.docker.internal:8888')
+                        ->helperText('Optional. Every search goes here first; the provider above is used only when SearXNG returns nothing. Leave blank to use the provider only.'),
                 ])->columns(2),
 
             Section::make('Learned Hook Guide (automatic)')

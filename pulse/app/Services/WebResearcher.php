@@ -150,11 +150,23 @@ class WebResearcher
         return false;
     }
 
-    /** Is web research configured (a provider key is present)? */
+    /** Is web research configured (a self-hosted SearXNG or a provider key)? */
     public function enabled(): bool
     {
         return (bool) Setting::get('web_research_enabled', true)
-            && filled(Setting::get('web_search_key', config('services.web_search.key')));
+            && ($this->searxngUrl() !== null || filled(Setting::get('web_search_key', config('services.web_search.key'))));
+    }
+
+    /**
+     * Self-hosted SearXNG (setting searxng_url, e.g. http://host.docker.internal:8888).
+     * When set it is tried FIRST for every search; the paid provider (Brave/Google)
+     * is used only when SearXNG returns nothing (e.g. the PC that carries its traffic is off).
+     */
+    public function searxngUrl(): ?string
+    {
+        $url = trim((string) Setting::get('searxng_url', config('services.web_search.searxng_url')));
+
+        return $url !== '' ? rtrim($url, '/') : null;
     }
 
     /**
@@ -322,7 +334,7 @@ class WebResearcher
     {
         $key = (string) Setting::get('web_search_key', config('services.web_search.key'));
         $provider = Str::lower((string) Setting::get('web_search_provider', config('services.web_search.provider', 'brave')));
-        if (blank($key)) {
+        if (blank($key) && $this->searxngUrl() === null) {
             return [];
         }
 
@@ -349,7 +361,7 @@ class WebResearcher
     public function newerCoverage(string $title, array $knownHosts, \DateTimeInterface $since, int $max = 3): array
     {
         $key = (string) Setting::get('web_search_key', config('services.web_search.key'));
-        if (! $this->enabled() || blank($key) || blank($title)) {
+        if (! $this->enabled() || blank($title)) {
             return [];
         }
         $provider = Str::lower((string) Setting::get('web_search_provider', config('services.web_search.provider', 'brave')));
@@ -377,7 +389,14 @@ class WebResearcher
 
     private function querySearch(string $provider, string $key, string $query, int $count, array $extra = []): array
     {
-        self::$requests++;
+        if (($searx = $this->searxngUrl()) !== null) {
+            $found = $this->searxng($searx, $query, $count, $extra);
+            if ($found || blank($key)) {
+                return $found;
+            }
+        }
+
+        self::$requests++;   // paid provider requests only (recorded per article as brave_requests)
         try {
             if ($provider === 'google') {
                 $cx = (string) Setting::get('web_search_cx', config('services.web_search.cx'));
@@ -406,6 +425,29 @@ class WebResearcher
                 ->filter(fn ($i) => filled($i['url']))->values()->all();
         } catch (\Throwable $e) {
             Log::warning('Web search failed (' . $provider . '): ' . $e->getMessage());
+
+            return [];
+        }
+    }
+
+    /** One SearXNG query (JSON API), general + news results, de-duplicated by URL. */
+    private function searxng(string $base, string $query, int $count, array $extra = []): array
+    {
+        try {
+            $res = Http::timeout(25)->acceptJson()->get($base . '/search', array_filter([
+                'q' => $query,
+                'format' => 'json',
+                'categories' => 'general,news',
+                'language' => 'en-US',
+                'time_range' => ($extra['freshness'] ?? null) === 'pd' ? 'day' : null,   // Brave "past day"
+            ]))->throw()->json();
+
+            return collect($res['results'] ?? [])
+                ->map(fn ($i) => ['title' => (string) ($i['title'] ?? ''), 'url' => (string) ($i['url'] ?? ''), 'profile' => null])
+                ->filter(fn ($i) => str_starts_with($i['url'], 'http'))
+                ->unique('url')->take($count)->values()->all();
+        } catch (\Throwable $e) {
+            Log::warning('Web search failed (searxng): ' . $e->getMessage());
 
             return [];
         }
