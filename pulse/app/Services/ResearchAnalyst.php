@@ -348,9 +348,13 @@ class ResearchAnalyst
         $hold = match (true) {
             $reject !== null => null,
             ! in_array(1, $keep, true) => 'Research could not confirm the story\'s own source describes the identified event.',
-            // Human-interest: two agreeing independent reports + a dated latest development
-            // are enough — a missing exact date or primary statement doesn't hold it.
-            ! empty($package['needs_more_research']) && ! ($human && $latest && count($keep) >= 2) => 'Research could not establish the event, its date or the latest development: '
+            // The model's needs_more_research flag holds the story only when what it rests on is
+            // actually missing (it was also set for side details, e.g. an unstated motive).
+            // News: a dated event + a dated latest development + two agreeing kept sources is
+            // what the prompt asks for; other gaps stay in missing_evidence, so the writer
+            // leaves them out and the fact-check blocks them if stated. Human-interest: two
+            // agreeing reports + a dated latest development are enough (no exact event date).
+            ! empty($package['needs_more_research']) && ! (($human || $event) && $latest && count($keep) >= 2) => 'Research could not establish the event, its date or the latest development: '
                 . implode('; ', array_slice((array) ($package['missing_evidence'] ?? []), 0, 3)),
             // Human-interest stories often give no exact date ("on a Monday"); a dated
             // latest development is enough for them. News must have an event date.

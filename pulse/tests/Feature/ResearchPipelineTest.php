@@ -266,9 +266,16 @@ class ResearchPipelineTest extends TestCase
         // hold a feel-good story that two independent reports confirm…
         $cautious = array_replace_recursive($hope, ['needs_more_research' => true, 'missing_evidence' => ['An exact date.']]);
         $this->assertNull(ResearchAnalyst::assess($cautious)['hold']);
-        // …but it still holds hard news.
+        // …nor hard news whose dated event, dated latest development and two agreeing
+        // sources are established (side gaps stay in missing_evidence for the writer)…
         $hard = array_replace_recursive($cautious, ['section' => 'us-news', 'newsworthiness' => 'new_event', 'event' => ['event_date' => $days(0)], 'latest_development' => ['date' => $days(0)]]);
-        $this->assertStringContainsString('could not establish', (string) ResearchAnalyst::assess($hard)['hold']);
+        $this->assertNull(ResearchAnalyst::assess($hard)['hold']);
+        // …but hard news is still held when what it rests on is missing: no event date…
+        $undated = array_replace_recursive($hard, ['event' => ['event_date' => '']]);
+        $this->assertStringContainsString('could not establish', (string) ResearchAnalyst::assess($undated)['hold']);
+        // …or only one source about this event.
+        $single = array_replace_recursive($hard, ['packets' => [1 => ['same_event' => false]]]);
+        $this->assertStringContainsString('could not establish', (string) ResearchAnalyst::assess($single)['hold']);
 
         $news = array_replace_recursive($hope, ['section' => 'us-news', 'newsworthiness' => 'new_event', 'event' => ['event_date' => $days(3)]]);
         $this->assertStringContainsString('not current news', (string) ResearchAnalyst::assess($news)['hold']);
