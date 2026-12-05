@@ -238,6 +238,16 @@ class FactChecker
                 $issues[$k]['problem'] = $why === '' ? '(no reason given by the checker)' : $why . ' (no reason given by the checker)';
             }
         }
+        // A critical finding with no fix used to hold the story with no correction pass
+        // at all (verdict needs_research), so almost no draft ever reached "ready".
+        // Removing the claim, or stating it exactly as a named source does, is always a
+        // safe fix: give the writer that instruction. The re-check still decides, and a
+        // removal is never counted as a reader-facing correction (correctableIssues).
+        foreach ($issues as $k => $i) {
+            if (($i['severity'] ?? '') === 'critical' && blank(trim((string) ($i['fix'] ?? '')))) {
+                $issues[$k]['fix'] = 'Remove this claim, or state it only exactly as a named source states it (with attribution).';
+            }
+        }
         $critical = array_filter($issues, fn ($i) => ($i['severity'] ?? '') === 'critical');
         $unfixable = array_filter($critical, fn ($i) => blank(trim((string) ($i['fix'] ?? ''))));
         $checked = (int) ($data['claims_checked'] ?? 0);

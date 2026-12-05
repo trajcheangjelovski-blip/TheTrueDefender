@@ -187,7 +187,7 @@ class EditorialSystemTest extends TestCase
         return [
             'no issues → ready' => [[], 12, 'ready'],
             'fixable critical error → needs_rewrite' => [[['claim' => 'age 34', 'problem' => 'source says 43', 'severity' => 'critical', 'fix' => 'age 43']], 12, 'needs_rewrite'],
-            'unfixable critical error → needs_research' => [[['claim' => 'rifle', 'problem' => 'no source names the weapon', 'severity' => 'critical', 'fix' => '']], 12, 'needs_research'],
+            'critical error with no fix → needs_rewrite (writer removes or attributes it)' => [[['claim' => 'rifle', 'problem' => 'no source names the weapon', 'severity' => 'critical', 'fix' => '']], 12, 'needs_rewrite'],
             'only minor issues → ready' => [[['claim' => 'tone', 'problem' => 'slightly strong', 'severity' => 'minor', 'fix' => 'soften']], 12, 'ready'],
             'nothing actually checked → needs_research' => [[], 0, 'needs_research'],
             'malformed critical (no reason) does not block → ready' => [[['claim' => 'three children and a teacher dead', 'problem' => 'critical', 'severity' => 'critical', 'fix' => 'attribute']], 12, 'ready'],
@@ -199,6 +199,17 @@ class EditorialSystemTest extends TestCase
     {
         $this->fakeFactCheck($issues, $checked);
         $this->assertSame($expected, app(FactChecker::class)->check(new AiClient, 'T', $this->paragraphs(3), $this->sources())['verdict']);
+    }
+
+    public function test_a_critical_error_without_a_fix_gets_a_removal_fix_that_is_not_a_correction(): void
+    {
+        $this->fakeFactCheck([['claim' => 'rifle', 'problem' => 'no source names the weapon', 'severity' => 'critical', 'fix' => '']], 12);
+        $r = app(FactChecker::class)->check(new AiClient, 'T', $this->paragraphs(3), $this->sources());
+        $issue = collect($r['issues'])->firstWhere('claim', 'rifle');
+
+        $this->assertSame('needs_rewrite', $r['verdict']);
+        $this->assertStringStartsWith('Remove this claim', $issue['fix']);
+        $this->assertSame([], FactChecker::correctableIssues($r));   // a removal is an edit, never a reader-facing correction
     }
 
     public function test_ai_usage_is_recorded_per_call(): void
