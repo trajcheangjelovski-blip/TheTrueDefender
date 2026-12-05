@@ -10,6 +10,30 @@ use Illuminate\Support\Str;
 class Rewriter
 {
     /**
+     * Rules against added specifics, sent with every writing, fixing and expanding call.
+     * The fact-check blocks a draft for any name, title, date or year that no source
+     * states (e.g. a first name or "House Speaker" added to a surname, "Thursday" for a
+     * source's "Wednesday", "June 2026" for "in June"), so the writer must not add them.
+     */
+    public const STRICT_SPECIFICS = <<<'TXT'
+    STRICT FACT RULES (these override the length target and every style rule):
+    - Names and roles: write each person's name and role exactly as a source gives them. Never add a first
+      name, middle initial, job title, rank, party or affiliation that no source states for that person, even
+      if you believe you know it. If a source gives only a surname, use only that surname (with the role the
+      source gives, if any).
+    - Dates and times: write a weekday, date, month or year only when a source (or the research package)
+      states it for that event. Never work out a weekday from a date or a date from a weekday, and never add
+      a year to "in June" or "Nov. 25". If a source says "Wednesday", write "Wednesday", not a date.
+    - Numbers and places: no figure, count, age, amount, distance or place that is not in a source. Do not
+      round, total or convert figures.
+    - Quotes: use quotation marks only for words that appear word for word in a source, from the speaker
+      that source names, with the same punctuation. Never join separate remarks into one quote; otherwise
+      paraphrase with attribution.
+    - Your own background knowledge is not a source. If you are not sure a detail is in the sources, leave
+      it out. A shorter accurate article is better than a longer one with a single unsupported detail.
+    TXT;
+
+    /**
      * Rewrite a source news item into an original summary in the site's voice.
      * Returns ['title' => ..., 'excerpt' => ..., 'body' => '<p>...</p>'].
      *
@@ -278,7 +302,7 @@ class Rewriter
               end beginning "Update (Month Day, Year):" — never silently rewrite what the article reported.
             - Return the FULL updated body as valid HTML using <p>, optional <h2> and existing inline <a> tags.
             SYS;
-            $system = \App\Support\EditorialPolicy::forPrompt() . "\n\n=== THIS TASK ===\n" . $system;
+            $system = \App\Support\EditorialPolicy::forPrompt() . "\n\n" . self::STRICT_SPECIFICS . "\n\n=== THIS TASK ===\n" . $system;
             $user = "EXISTING ARTICLE TITLE: {$existingTitle}\n\nEXISTING ARTICLE BODY:\n{$existingBody}\n\n"
                 . "NEW REPORT (from {$newSourceName}):\n" . Str::limit(strip_tags($newSourceText), 6000, '');
 
@@ -367,6 +391,8 @@ class Rewriter
                 . "\n\nPUBLISHED ARTICLE:\n" . Str::limit((string) ($brief['existing'] ?? ''), 7000, ''),
             'fix' => 'TASK: Revise the DRAFT below to resolve every fact-check finding listed. Change nothing else unless '
                 . 'a fix requires it. Where the sources cannot settle a point, remove the claim or attribute it clearly. '
+                . 'When a finding says a name, title, date, year or quote is not in the sources, delete or correct that '
+                . 'detail; never replace it with another detail the sources do not state. '
                 . "Keep the same structure and story type.\n\nFACT-CHECK FINDINGS:\n" . ($brief['feedback'] ?? '')
                 . "\n\nDRAFT:\n" . (string) ($brief['draft'] ?? ''),
             default => 'TASK: Write a news article about the story below from the research provided. Choose the story '
@@ -377,6 +403,7 @@ class Rewriter
         $withTakeaways = \App\Support\ArticleSections::takeawaysEnabled();
 
         $system = \App\Support\EditorialPolicy::forPrompt()
+            . "\n\n" . self::STRICT_SPECIFICS
             . ($mode === 'fix' ? '' : "\n\n=== WORKED EXAMPLES (v" . \App\Support\EditorialPolicy::examplesVersion() . ") ===\n" . \App\Support\EditorialPolicy::examples())
             . "\n\n=== OUTPUT ===\n"
             . "- status: \"ready\", or \"needs_reporting\" when the evidence cannot support a credible article (policy section 11). With needs_reporting, body is \"\" and reporting_gaps lists the specific gaps.\n"
@@ -405,7 +432,8 @@ class Rewriter
                 . 'lead with the latest development and keep its date; give every BACKGROUND item its date and never '
                 . 'present it as new; never use details from any other incident; leave UNVERIFIED items out or attribute '
                 . 'them exactly. Do not add facts the package and packets do not contain. The package writes dates as '
-                . 'YYYY-MM-DD for precision; in the article write them in AP style ("Oct. 13", "Monday"), never "2026-10-13".';
+                . 'YYYY-MM-DD for precision; in the article write them in AP style ("Oct. 13"), never "2026-10-13". Write a weekday only where the '
+                . 'package or a source names that weekday for the event; never work one out from a date.';
         }
         // Research-backed length: the publication floor, met with VERIFIED material
         // (confirmed facts, quotes, chronology, dated background from the research),
@@ -610,7 +638,7 @@ class Rewriter
 
         // The permanent editorial policy (+ admin house-voice notes) governs this
         // draft too; it overrides anything above that conflicts with it.
-        $system = \App\Support\EditorialPolicy::forPrompt() . "\n\n=== THIS TASK ===\n" . $system;
+        $system = \App\Support\EditorialPolicy::forPrompt() . "\n\n" . self::STRICT_SPECIFICS . "\n\n=== THIS TASK ===\n" . $system;
 
         // Data-driven: qualities learned from our own best-performing hooks —
         // subordinate to the policy (accuracy and the no-clickbait rules always win).
@@ -737,7 +765,8 @@ class Rewriter
             . "Develop the draft only where the supplied reporting contains useful facts or context that it omits. "
             . "The publishing length guide is {$minWords} words, but do not pad or invent facts to reach it. "
             . "Preserve accurate in-text attribution, qualifications and inline links. Vary paragraph and sentence "
-            . "length naturally. Do not force a concluding section or append a source list. Return only HTML.";
+            . "length naturally. Do not force a concluding section or append a source list. Return only HTML.\n\n"
+            . self::STRICT_SPECIFICS;
 
         try {
             $response = Http::withToken(trim($key))
