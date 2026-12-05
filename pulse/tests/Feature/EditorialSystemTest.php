@@ -222,6 +222,32 @@ class EditorialSystemTest extends TestCase
         $this->assertSame(1200, $u['prompt_tokens'] + $u['completion_tokens']);
     }
 
+    public function test_a_finding_the_model_repeats_counts_once(): void
+    {
+        $dup = ['claim' => 'DOJ announced firing squads in April 2026', 'problem' => 'No source mentions it.', 'severity' => 'critical', 'fix' => 'Remove it.'];
+        $this->fakeFactCheck([$dup, ['claim' => 'rifle', 'problem' => 'no source names the weapon', 'severity' => 'minor', 'fix' => 'Remove it.'], $dup, $dup]);
+
+        $r = app(FactChecker::class)->check(new AiClient, 'T', $this->paragraphs(3), $this->sources());
+
+        $this->assertCount(1, collect($r['issues'])->where('claim', $dup['claim']));
+        $this->assertSame(1, $r['critical']);
+    }
+
+    public function test_every_fact_check_list_is_capped_so_a_looping_model_still_returns_valid_json(): void
+    {
+        $this->fakeFactCheck([]);
+        app(FactChecker::class)->check(new AiClient, 'T', $this->paragraphs(3), $this->sources());
+
+        Http::assertSent(function ($request) {
+            $props = $request['response_format']['json_schema']['schema']['properties'] ?? [];
+
+            return ($props['issues']['maxItems'] ?? null) === FactChecker::MAX_ISSUES
+                && isset($props['unverified']['maxItems'], $props['source_conflicts']['maxItems'], $props['source_support']['maxItems'])
+                && isset($props['source_support']['items']['properties']['claims']['maxItems'])
+                && str_contains($request['messages'][1]['content'], 'list each problem ONCE');
+        });
+    }
+
     // ── Revisions: approval, history preservation, rollback ─────────────────
 
     private function publishedPostWithRevision(string $status = 'pending_review', array $corrections = []): array

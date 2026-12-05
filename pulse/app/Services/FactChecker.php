@@ -21,6 +21,9 @@ class FactChecker
 {
     public const VERDICTS = ['ready', 'needs_rewrite', 'needs_research', 'rejected'];
 
+    /** Most findings one fact-check may list (keeps the JSON answer finite). */
+    public const MAX_ISSUES = 20;
+
     /**
      * @param array<int,array{name?:string,url?:string,title?:?string,published_at?:?string,text:string}> $sources
      * @param string|null $asOf original publication date (for revisions of older articles)
@@ -186,11 +189,15 @@ class FactChecker
         $user = "HEADLINE: {$title}\n\nARTICLE:\n" . Str::limit($article, 9000, '')
             . ($research ? "\n\n=== RESEARCH PACKAGE (event identity) ===\n" . \App\Services\ResearchAnalyst::identityBlock($research) . \App\Services\ResearchAnalyst::developingBlock($research) : '')
             . "\n\n=== SOURCE EXCERPTS ==={$evidence}"
-            . "\n\n" . \App\Support\NewsCalendar::block();
+            . "\n\n" . \App\Support\NewsCalendar::block()
+            . "\n\nOUTPUT LIMITS: list each problem ONCE (at most " . self::MAX_ISSUES . "), most serious first. Put only real "
+            . 'problems in issues — never a claim you found supported. Keep each problem and fix to one or two sentences.';
 
+        // maxItems caps every list: a local model once repeated the same 14 findings until it hit its
+        // output limit, so the JSON never closed and the whole fact-check was lost.
         $data = $ai->json('fact_check', $system, $user, [
             'claims_checked' => ['type' => 'integer'],
-            'issues' => ['type' => 'array', 'items' => [
+            'issues' => ['type' => 'array', 'maxItems' => self::MAX_ISSUES, 'items' => [
                 'type' => 'object',
                 'properties' => [
                     'claim' => ['type' => 'string'],
@@ -201,13 +208,13 @@ class FactChecker
                 'required' => ['claim', 'problem', 'severity', 'fix'],
                 'additionalProperties' => false,
             ]],
-            'source_conflicts' => ['type' => 'array', 'items' => ['type' => 'string']],
-            'unverified' => ['type' => 'array', 'items' => ['type' => 'string']],
-            'source_support' => ['type' => 'array', 'items' => [
+            'source_conflicts' => ['type' => 'array', 'maxItems' => 8, 'items' => ['type' => 'string']],
+            'unverified' => ['type' => 'array', 'maxItems' => 10, 'items' => ['type' => 'string']],
+            'source_support' => ['type' => 'array', 'maxItems' => 8, 'items' => [
                 'type' => 'object',
                 'properties' => [
                     'source' => ['type' => 'integer'],
-                    'claims' => ['type' => 'array', 'items' => ['type' => 'string']],
+                    'claims' => ['type' => 'array', 'maxItems' => 15, 'items' => ['type' => 'string']],
                 ],
                 'required' => ['source', 'claims'],
                 'additionalProperties' => false,
@@ -223,6 +230,8 @@ class FactChecker
         }
 
         $issues = array_values(array_filter((array) ($data['issues'] ?? []), fn ($i) => is_array($i) && filled($i['claim'] ?? null)));
+        // The same finding listed twice counts once (models repeat themselves).
+        $issues = array_values(collect($issues)->unique(fn ($i) => mb_strtolower(trim((string) $i['claim'])) . '|' . mb_strtolower(trim((string) ($i['problem'] ?? ''))))->all());
         $issues = array_merge($issues, \App\Support\ExactQuoteVerifier::findings($bodyHtml, $sources, $issues));
         $issues = array_merge($issues, \App\Support\NamedEntityVerifier::findings($bodyHtml, $sources, $issues));
         $issues = array_merge($issues, \App\Support\NumberUnitCheck::findings($bodyHtml, $sources));
