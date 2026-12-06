@@ -68,6 +68,10 @@ class IngestService
             if (($item['published_at'] ?? null) && $item['published_at']->lt($freshCutoff)) {
                 continue;
             }
+            // Too old to be written and published under the age limit: not worth an AI score.
+            if (\App\Support\PublishGate::tooOldToStart($item['published_at'] ?? null, $source->category?->slug)) {
+                continue;
+            }
 
             // One story at a time: once a story is in progress (being researched/written,
             // or written and waiting to publish), leave the rest of the feed for later.
@@ -454,6 +458,12 @@ class IngestService
         }
         if ($dropped) {
             Log::info("Ranked queue: deleted {$dropped} feed stor" . ($dropped === 1 ? 'y' : 'ies') . " older than {$maxAge}h.");
+        }
+        // Waiting stories that can no longer be written and published under the age limit.
+        foreach (IngestedItem::with('source.category')->where('status', 'scored')->get() as $r) {
+            if ($why = \App\Support\PublishGate::tooOldToStart(self::payloadDate($r), $r->source?->category?->slug)) {
+                $r->update(['status' => 'stale', 'error' => $why]);
+            }
         }
 
         [$start, $end] = \App\Support\DailyCap::window();

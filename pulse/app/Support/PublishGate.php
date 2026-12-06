@@ -150,11 +150,7 @@ class PublishGate
      */
     public static function staleness(Post $post): ?string
     {
-        $max = (float) Setting::get('max_publish_age_hours', 6);
-        // Story of Hope (human-interest) stays current for days, not hours.
-        if (\App\Services\ResearchAnalyst::isHumanInterest(\App\Models\Category::whereKey($post->category_id)->value('slug'))) {
-            $max = \App\Services\ResearchAnalyst::HUMAN_INTEREST_DAYS * 24;
-        }
+        $max = self::maxAgeHours(\App\Models\Category::whereKey($post->category_id)->value('slug'));
         $published = $post->source_published_at;
         if ($max <= 0 || ! $published) {
             return null;
@@ -163,6 +159,34 @@ class PublishGate
 
         return $hours > $max
             ? sprintf('Stale: the source published this %.1fh ago (limit %sh).', $hours, rtrim(rtrim(number_format($max, 1), '0'), '.'))
+            : null;
+    }
+
+    /** How long a source stays publishable: max_publish_age_hours (default 6); Story of Hope, days. */
+    public static function maxAgeHours(?string $categorySlug): float
+    {
+        return \App\Services\ResearchAnalyst::isHumanInterest($categorySlug)
+            ? \App\Services\ResearchAnalyst::HUMAN_INTEREST_DAYS * 24
+            : (float) Setting::get('max_publish_age_hours', 6);
+    }
+
+    /**
+     * Checked BEFORE any AI work on a story: a source that will be past the age limit by the
+     * time the story is written (story_work_minutes, default 30) can never be published, so
+     * researching and writing it only keeps fresh stories waiting (#65 on 6 Dec: 7h old when
+     * writing began, 17 min of AI time, then rejected as stale). Null = fresh enough.
+     */
+    public static function tooOldToStart(?\DateTimeInterface $sourcePublishedAt, ?string $categorySlug): ?string
+    {
+        $max = self::maxAgeHours($categorySlug);
+        if ($max <= 0 || ! $sourcePublishedAt) {
+            return null;
+        }
+        $work = max(0, (int) Setting::get('story_work_minutes', 30));
+        $hours = \Illuminate\Support\Carbon::instance($sourcePublishedAt)->diffInMinutes(now()) / 60;
+
+        return $hours + $work / 60 > $max
+            ? sprintf('too old: the source is %.1fh old and would pass the %sh limit before the story is written', $hours, rtrim(rtrim(number_format($max, 1), '0'), '.'))
             : null;
     }
 

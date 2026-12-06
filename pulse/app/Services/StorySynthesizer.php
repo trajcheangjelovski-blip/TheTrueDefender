@@ -62,6 +62,14 @@ class StorySynthesizer
             return count($foundOut) >= $minSources ? null : 'only ' . count($foundOut) . " usable source(s) (need {$minSources})";
         }
 
+        // A story that would pass the age limit before it is written leaves the queue unwritten.
+        if ($old = \App\Support\PublishGate::tooOldToStart($post->source_published_at, $post->category?->slug)) {
+            $post->forceFill(['review_status' => 'rejected', 'queued_at' => null, 'web_researched_at' => now()])->saveQuietly();
+            \Illuminate\Support\Facades\Log::info("Story #{$post->id} skipped before research: {$old}");
+
+            return "skipped: {$old}";
+        }
+
         // posts:synthesize and the breaking fast lane can reach the same draft at once.
         $lock = Cache::lock("synthesize-post:{$post->id}", 600);
         if (! $lock->get()) {
