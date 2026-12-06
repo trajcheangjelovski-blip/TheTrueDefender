@@ -235,6 +235,10 @@ class FactChecker
         $issues = array_values(array_filter((array) ($data['issues'] ?? []), fn ($i) => is_array($i) && filled($i['claim'] ?? null)));
         // The same finding listed twice counts once (models repeat themselves).
         $issues = array_values(collect($issues)->unique(fn ($i) => mb_strtolower(trim((string) $i['claim'])) . '|' . mb_strtolower(trim((string) ($i['problem'] ?? ''))))->all());
+        // A "minor finding" that concludes the claim is fine is not a finding: the local model
+        // lists checked claims anyway ("... This is supported. No error."), and each one cost a
+        // needless fix pass that rewrote and shortened the article.
+        $issues = array_values(array_filter($issues, fn ($i) => ($i['severity'] ?? '') === 'critical' || ! self::saysNoProblem((string) ($i['problem'] ?? ''))));
         $issues = array_merge($issues, \App\Support\ExactQuoteVerifier::findings($bodyHtml, $sources, $issues));
         $issues = array_merge($issues, \App\Support\NamedEntityVerifier::findings($bodyHtml, $sources, $issues));
         $issues = array_merge($issues, \App\Support\NumberUnitCheck::findings($bodyHtml, $sources));
@@ -287,6 +291,15 @@ class FactChecker
 
         return $this->result($verdict, $issues, $checked, (array) ($data['source_conflicts'] ?? []),
             $unverified, $support, (bool) ($data['sensitive'] ?? false), (string) ($data['summary'] ?? ''));
+    }
+
+    /** Does a finding's own explanation conclude there is nothing wrong? */
+    public static function saysNoProblem(string $problem): bool
+    {
+        $p = mb_strtolower(trim($problem));
+
+        return (bool) preg_match('/\bno (error|issue|problem|discrepancy|correction|change)s?( (found|here|needed|required))?\b\.?\s*$/u', $p)
+            || (bool) preg_match('/\b(this|that|it|the claim|the article|the statement) (is|are) (fully |correctly |accurately |well[- ])?(supported|accurate|correct|consistent)( by (both |the )?sources?( \d)?)?\.?\s*$/u', $p);
     }
 
     /**

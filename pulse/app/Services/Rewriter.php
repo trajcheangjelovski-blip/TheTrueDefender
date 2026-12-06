@@ -394,6 +394,8 @@ class Rewriter
                 . 'When a finding says a name, title, date, year or quote is not in the sources, delete or correct that '
                 . 'detail; never replace it with another detail the sources do not state. '
                 . "Keep the same structure and story type.\n\nFACT-CHECK FINDINGS:\n" . ($brief['feedback'] ?? '')
+                . (filled($brief['excerpt'] ?? null) ? "\n\nCURRENT EXCERPT (return a new one if a finding is about it; it must not repeat "
+                    . "the opening paragraph's sentences or the headline):\n" . $brief['excerpt'] : '')
                 . "\n\nDRAFT:\n" . (string) ($brief['draft'] ?? ''),
             default => 'TASK: Write a news article about the story below from the research provided. Choose the story '
                 . 'type and structure that fit THIS story (policy section 6). Corroborate key facts across sources where '

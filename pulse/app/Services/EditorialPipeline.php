@@ -20,7 +20,7 @@ use Illuminate\Support\Str;
  *   3. validation — too little evidence ⇒ the story is not written at all
  *   4. writing    — Rewriter::writeArticle() under EditorialPolicy
  *   5. fact-check — FactChecker (separate call, sources only)
- *   7. revision   — at most ONE targeted fix pass, then a re-check
+ *   7. revision   — targeted fix passes (setting max_fix_passes), each re-checked
  *   6. quality    — PublishGate originality rules (repetition, stock phrases, …)
  *   9. records    — policy_version, fact_check, review_status, ai_usage, sources
  *
@@ -269,22 +269,44 @@ EDITOR NOTE: " . $opts['note'] : ''),
     }
 
     /**
-     * Fact-check the draft; while it has fact-check findings (critical OR minor)
-     * or breaks an originality rule, run a targeted fix pass and check again —
-     * at most maxFixPasses() times. A pass that can't be produced stops the loop.
+     * Fact-check the draft; while it is not "ready" or breaks an originality rule,
+     * run a targeted fix pass and check again — at most maxFixPasses() times. A pass
+     * that can't be produced stops the loop. Minor findings alone never trigger a pass.
+     * The best version seen is kept (a pass can make a draft worse).
      *
      * @return array{0:array,1:array} [draft, fact_check]
      */
     private function checkAndFix(AiClient $ai, array $draft, array $sources, ?string $asOf, ?Post $post = null, ?array $research = null): array
     {
         $fc = $this->checker->check($ai, $draft['headline'], $draft['body'], $sources, $asOf, false, $research);
-
-        for ($pass = 1, $max = self::maxFixPasses(); $pass <= $max; $pass++) {
-            $probe = new Post(['title' => $draft['headline'], 'body' => $draft['body'], 'excerpt' => $draft['excerpt'] ?? null]);
+        $floor = $post ? PublishGate::minWords($draft['story_type'] ?? null, (bool) $post->is_breaking) : 0;
+        $wordingOf = function (array $d) use ($post): array {
+            $probe = new Post(['title' => $d['headline'], 'body' => $d['body'], 'excerpt' => $d['excerpt'] ?? null]);
             if ($post) {
                 $probe->id = $post->id;
             }
-            $wording = PublishGate::originality($probe);
+
+            return PublishGate::originality($probe);
+        };
+        // The best version so far. A fix pass can make things worse (new unsupported details, or
+        // the article shrinking under the word floor); then the next pass starts again from the best.
+        $best = [$draft, $fc, self::draftRank($draft, $fc, $wordingOf($draft), $floor)];
+
+        for ($pass = 1, $max = self::maxFixPasses(); $pass <= $max; $pass++) {
+            $wording = $wordingOf($draft);
+            // A wording rule about the excerpt alone is fixed in code from the article's own checked sentences.
+            if ($wording && ($swapped = self::excerptFromBody($draft, $wording, $wordingOf))) {
+                $draft = $swapped;
+                $wording = $wordingOf($draft);
+                if (($rank = self::draftRank($draft, $fc, $wording, $floor)) <= $best[2]) {
+                    $best = [$draft, $fc, $rank];
+                }
+            }
+            // Verified with no publishing-rule problem: done. Minor findings never block, and
+            // rewriting for them (often "this is supported, no error") only cost time and words.
+            if ($fc['verdict'] === 'ready' && ! $wording) {
+                break;
+            }
             // needs_research is fixable ONLY when the sole problem is claims the
             // sources don't establish as written (often a phrase or a detail): the
             // writer removes them or attributes them exactly, then it is re-checked.
@@ -308,10 +330,11 @@ EDITOR NOTE: " . $opts['note'] : ''),
                 'title' => $draft['headline'],
                 'sources' => $sources,
                 'draft' => $draft['body'],
+                'excerpt' => $draft['excerpt'] ?? '',
                 'feedback' => trim($feedback),
                 'research' => $research,
                 // A fix must not shrink a long-enough article below the floor.
-                'min_words' => $post ? PublishGate::minWords($draft['story_type'] ?? null, (bool) $post->is_breaking) : 0,
+                'min_words' => $floor,
             ]);
             if (! $fixed) {
                 break;
@@ -320,6 +343,18 @@ EDITOR NOTE: " . $opts['note'] : ''),
             $fixed['change_summary'] = $draft['change_summary'];      // the reader-facing summary of the revision
             $draft = $fixed;
             $fc = $this->checker->check($ai, $draft['headline'], $draft['body'], $sources, $asOf, false, $research);
+
+            $rank = self::draftRank($draft, $fc, $wordingOf($draft), $floor);
+            if ($rank <= $best[2]) {
+                $best = [$draft, $fc, $rank];
+            } else {
+                Log::info("Fact-check fix pass {$pass} made the draft worse; continuing from the best version.");
+                [$draft, $fc] = $best;
+            }
+        }
+        [$draft, $fc] = $best;
+        if (($wording = $wordingOf($draft)) && ($swapped = self::excerptFromBody($draft, $wording, $wordingOf))) {
+            $draft = $swapped;
         }
 
         // Fix passes used up: remove the sentences the fact-check still blocks on (if that
@@ -327,9 +362,75 @@ EDITOR NOTE: " . $opts['note'] : ''),
         if ($fc['verdict'] !== 'ready' && ($trimmed = \App\Support\FlaggedClaimRemover::apply($draft, $fc, $sources, $research))) {
             [$draft, $fc] = $trimmed;
             Log::info('Fact-check: removed ' . count($fc['auto_removed']) . ' unverified sentence(s); article now ready.');
+        } elseif ($fc['verdict'] !== 'ready' && ($cut = \App\Support\FlaggedClaimRemover::trim($draft, $fc, $sources, $research))) {
+            // Some flagged claims could be found and removed, others not (a described claim rather
+            // than the article's words). The trimmed article is accepted only if an independent
+            // re-check now passes it.
+            $trial = ['body' => $cut['body']] + $draft;
+            $again = $this->checker->check($ai, $trial['headline'], $trial['body'], $sources, $asOf, false, $research);
+            if ($again['verdict'] === 'ready') {
+                $again['auto_removed'] = $cut['removed'];
+                $again['summary'] = trim(($again['summary'] ?? '') . ' Sentences the fact-check could not verify were removed (' . count($cut['removed']) . ').');
+                [$draft, $fc] = [$trial, $again];
+                Log::info('Fact-check: removed ' . count($cut['removed']) . ' flagged sentence(s); re-check passed.');
+            }
         }
 
         return [$draft, $fc];
+    }
+
+    /**
+     * Lower is better: ready before needs_rewrite before needs_research, then fewer critical
+     * findings, fewer unverified claims, fewer publishing-rule problems, at or above the word
+     * floor, and fewer minor findings. Compared as arrays (element by element).
+     *
+     * @return array<int,int>
+     */
+    public static function draftRank(array $draft, array $fc, array $wording, int $floor): array
+    {
+        $verdict = ['ready' => 0, 'needs_rewrite' => 1][$fc['verdict'] ?? ''] ?? 2;
+        $critical = count(array_filter((array) ($fc['issues'] ?? []), fn ($i) => ($i['severity'] ?? '') === 'critical'));
+
+        return [
+            $verdict,
+            $critical,
+            count((array) ($fc['unverified'] ?? [])),
+            count($wording),
+            str_word_count(strip_tags((string) ($draft['body'] ?? ''))) < $floor ? 1 : 0,
+            count((array) ($fc['issues'] ?? [])) - $critical,
+        ];
+    }
+
+    /**
+     * When the only publishing-rule problems are about the excerpt (it repeats the lead or the
+     * headline), use a sentence from later in the article instead: those sentences have been
+     * fact-checked, and the excerpt itself is not. The writer used to get only the body in a
+     * fix pass, so a "ready" story stayed blocked by its excerpt until it went stale.
+     */
+    public static function excerptFromBody(array $draft, array $wording, callable $wordingOf): ?array
+    {
+        $excerptRules = ['excerpt-repeats-lead', 'excerpt-restates-headline'];
+        if (! $wording || array_diff(array_keys($wording), $excerptRules)) {
+            return null;
+        }
+        preg_match_all('#<p\b[^>]*>(.*?)</p>#is', (string) ($draft['body'] ?? ''), $m);
+        foreach (array_slice($m[1], 1) as $para) {
+            $text = trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($para), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+            foreach (preg_split('/(?<=[.!?])\s+(?=[A-Z0-9"\x{201C}])/u', $text) as $sentence) {
+                $words = str_word_count($sentence);
+                // A whole statement of fact: no quotation (out of context it can mislead), no dangling "He"/"It".
+                if ($words < 12 || mb_strlen($sentence) > 280 || preg_match('/["\x{201C}\x{201D}]/u', $sentence)
+                    || preg_match('/^(He|She|It|They|This|That|These|Those|His|Her|Its|Their|But|And|Also|However)\b/', $sentence)) {
+                    continue;
+                }
+                $try = ['excerpt' => $sentence] + $draft;
+                if (! array_intersect(array_keys($wordingOf($try)), $excerptRules)) {
+                    return $try;
+                }
+            }
+        }
+
+        return null;
     }
 
     /**
