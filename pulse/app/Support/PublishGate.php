@@ -52,8 +52,11 @@ class PublishGate
             $fails['unverified-claims'] = 'Unverified factual claims require editorial research before publication.';
         }
 
+        // A fact-checked story may fall a little short (publish_words_tolerance_pct, default 5%):
+        // 590 of 600 words is not a thin article, and padding it would not make it better.
         $words = str_word_count(strip_tags((string) $post->body));
-        if ($words < $minWords) {
+        $floor = $post->review_status === 'ready' ? self::toleratedWords($minWords) : $minWords;
+        if ($words < $floor) {
             $fails['thin'] = "Body is {$words} words; needs at least {$minWords}.";
         }
 
@@ -83,6 +86,14 @@ class PublishGate
         }
 
         return $fails + self::originality($post);
+    }
+
+    /** The word floor a fact-checked story must reach: $minWords less the tolerance. */
+    public static function toleratedWords(int $minWords): int
+    {
+        $pct = max(0, min(20, (int) Setting::get('publish_words_tolerance_pct', 5)));
+
+        return (int) ceil($minWords * (100 - $pct) / 100);
     }
 
     /**
