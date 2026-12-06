@@ -40,6 +40,9 @@ class SeoBooster
         $keyword = self::pickKeyword((string) $post->title, (string) $post->body);
         $seoData = $this->generate($post, (string) $key, $keyword);
         if ($seoData) {
+            if ($keyword) {
+                $seoData['focus_keyword'] = $keyword;   // the AI may not swap in a phrase the article never uses
+            }
             $post->forceFill(self::checkedMeta($post, $seoData))->saveQuietly();
         }
 
@@ -166,35 +169,70 @@ class SeoBooster
         $norm = fn (string $s) => str_replace(["\u{2018}", "\u{2019}"], "'",
             mb_strtolower(trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($s), ENT_QUOTES | ENT_HTML5, 'UTF-8')))));
         $text = $norm($bodyHtml);
+        $plain = html_entity_decode(strip_tags($bodyHtml), ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $words = max(1, str_word_count($text));
         preg_match('/<p[^>]*>(.*?)<\/p>/is', $bodyHtml, $m);
         $lead = $norm($m[1] ?? '');
 
         $stop = ['a', 'an', 'the', 'and', 'or', 'of', 'in', 'on', 'at', 'to', 'for', 'by', 'with', 'from', 'as', 'is', 'are', 'was',
             'be', 'after', 'before', 'over', 'into', 'its', 'his', 'her', 'their', 'says', 'said', 'say', 'not', 'but', 'than', 'that', 'this', 'new'];
-        $tokens = array_values(array_filter(preg_split('/\s+/u', trim(preg_replace("/[^\p{L}\p{N}\s'-]+/u", ' ', $norm($title))))));
+        $split = fn (string $s) => array_values(array_filter(preg_split('/[\s-]+/u', trim(preg_replace("/[^\p{L}\p{N}\s'-]+/u", ' ', $s)))));
+        $titleTokens = $split($norm($title));
+        $titleWords = array_flip(array_filter(array_map(fn ($w) => preg_replace("/'s?$/u", '', $w), $titleTokens),
+            fn ($w) => mb_strlen($w) >= 4 && ! in_array($w, $stop, true)));
+        // A phrase never spans a letter of an abbreviation ("U.S." -> "u s") or a possessive
+        // ("trump's"): "s military" is not a search phrase.
+        $broken = fn (string $w) => mb_strlen($w) < 2 || str_contains($w, "'");
+
+        // Candidates: 2-3 word phrases of the headline, and phrases of the opening paragraph made
+        // only of headline words (the headline says "space-based weapon", the article "space weapon").
+        $candidates = [];
+        foreach ([[$titleTokens, true], [$split($lead), false]] as [$tokens, $fromTitle]) {
+            foreach ([3, 2] as $n) {
+                for ($i = 0; $i + $n <= count($tokens); $i++) {
+                    $gram = array_slice($tokens, $i, $n);
+                    if (in_array($gram[0], $stop, true) || in_array($gram[$n - 1], $stop, true) || mb_strlen(implode('', $gram)) < 6
+                        || array_filter($gram, $broken)) {
+                        continue;
+                    }
+                    if (! $fromTitle && count(array_filter($gram, fn ($w) => isset($titleWords[$w]))) < $n) {
+                        continue;
+                    }
+                    $candidates[implode(' ', $gram)] ??= $fromTitle;
+                }
+            }
+        }
+        // Last resort, one headline word the article opens with ("syria"): scored lower, so any
+        // phrase that works as well wins.
+        foreach (array_keys($titleWords) as $w) {
+            if (mb_strlen($w) >= 5) {
+                $candidates[$w] ??= true;
+            }
+        }
+
         $best = null;
         $bestScore = 0;
-        foreach ([3, 2] as $n) {
-            for ($i = 0; $i + $n <= count($tokens); $i++) {
-                $gram = array_slice($tokens, $i, $n);
-                if (in_array($gram[0], $stop, true) || in_array($gram[$n - 1], $stop, true) || mb_strlen(implode('', $gram)) < 6) {
-                    continue;
-                }
-                $phrase = implode(' ', $gram);
-                $count = preg_match_all('/(?<![\p{L}\p{N}])' . preg_quote($phrase, '/') . '(?![\p{L}\p{N}])/u', $text);
-                if ($count === 0) {
-                    continue;
-                }
-                $density = $count / $words * 100;
-                $score = 1
-                    + (str_contains($lead, $phrase) ? 4 : 0)
-                    + ($density >= 0.3 && $density <= 2.5 ? 2 : 0)
-                    + ($n === 3 ? 0.5 : 0)                       // more specific, when it is just as well used
-                    + min($count, 6) / 10;
-                if ($score > $bestScore) {
-                    [$best, $bestScore] = [$phrase, $score];
-                }
+        foreach ($candidates as $phrase => $inTitle) {
+            $n = count(explode(' ', $phrase));
+            $count = preg_match_all('/(?<![\p{L}\p{N}])' . preg_quote($phrase, '/') . '(?![\p{L}\p{N}])/u', $text);
+            if ($count === 0) {
+                continue;
+            }
+            $density = substr_count($text, $phrase) / $words * 100;   // as SeoAnalyzer counts it
+            if ($n === 1 && ! preg_match('/(?<![\p{L}\p{N}])' . preg_quote($phrase, '/') . '(?![\p{L}\p{N}])/u', $lead)) {
+                continue;
+            }
+            // A single word should be a name the article writes capitalised ("Syria", not "military").
+            $name = $n === 1 && preg_match_all('/(?<![\p{L}\p{N}])' . preg_quote(mb_convert_case($phrase, MB_CASE_TITLE), '/') . '/u', $plain)
+                > preg_match_all('/(?<![\p{L}\p{N}])' . preg_quote($phrase, '/') . '(?![\p{L}\p{N}])/u', $plain);
+            $score = ($n === 1 ? ($name ? -1 : -2) : 1)
+                + (str_contains($lead, $phrase) ? 4 : 0)
+                + ($density >= 0.3 && $density <= 2.5 ? 2 : 0)
+                + ($inTitle ? 1 : 0)
+                + ($n === 3 ? 0.5 : 0)                       // more specific, when it is just as well used
+                + min($count, 20) / 20;                      // the phrase the article uses most
+            if ($score > $bestScore) {
+                [$best, $bestScore] = [$phrase, $score];
             }
         }
 
@@ -254,7 +292,8 @@ class SeoBooster
         $system = <<<'SYS'
         You add subheadings to a finished news article so readers can scan it. Do not change the
         article. Choose 2 or 3 places where a new part of the story begins and give each a short,
-        plain, factual subheading (2 to 6 words, no quotation marks, no question, no clickbait).
+        plain, factual subheading (2 to 6 words, no quotation marks, no question, no clickbait),
+        in sentence case: capitalise only the first word and names.
         Use only names, places and numbers that appear in the paragraphs that follow it. Never
         put a subheading before paragraph 3, and leave at least 2 paragraphs between subheadings.
         SYS;
@@ -289,7 +328,8 @@ class SeoBooster
      */
     public static function validSubheadings(array $raw, string $bodyHtml, int $paragraphs): array
     {
-        $text = mb_strtolower(html_entity_decode(strip_tags($bodyHtml), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        $plain = html_entity_decode(strip_tags($bodyHtml), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $text = mb_strtolower($plain);
         $out = [];
         $last = -10;
         $raw = collect($raw)->filter(fn ($h) => is_array($h))->sortBy(fn ($h) => (int) ($h['before_paragraph'] ?? 0))->values()->all();
@@ -301,14 +341,30 @@ class SeoBooster
                 || preg_match('/["\x{201C}\x{201D}?!]/u', $label)) {
                 continue;
             }
-            // Every name (a capitalised word after the first) and every number must be in the article.
-            preg_match_all('/(?<!^)\b(\p{Lu}[\p{L}\'-]+|\d[\d,.]*)/u', $label, $names);
-            foreach ($names[1] as $name) {
-                if (! str_contains($text, mb_strtolower($name))) {
-                    continue 2;
+            // Every capitalised word after the first must be in the article: kept as a name where the
+            // article writes it capitalised, lowercased where the article uses it as an ordinary word
+            // ("Pentagon Response" -> "Pentagon response"); a word the article never uses (an
+            // invented name or place) rejects the heading. Every number must be in the article too.
+            $parts = preg_split('/(\s+)/u', $label, -1, PREG_SPLIT_DELIM_CAPTURE);
+            foreach ($parts as $k => $word) {
+                if ($k === 0 || trim($word) === '') {
+                    continue;
+                }
+                $bare = trim($word, " ,;:'()");
+                if (preg_match('/\d/', $bare)) {
+                    if (! str_contains($text, mb_strtolower($bare))) {
+                        continue 2;
+                    }
+                } elseif (preg_match('/^\p{Lu}/u', $bare)) {
+                    $asName = preg_match('/(?<![\p{L}])' . preg_quote($bare, '/') . '(?![\p{L}])/u', $plain);
+                    if (! $asName && preg_match('/(?<![\p{L}])' . preg_quote(mb_strtolower($bare), '/') . '(?![\p{L}])/u', $text)) {
+                        $parts[$k] = str_replace($bare, mb_strtolower($bare), $word);
+                    } elseif (! $asName && mb_strlen($bare) > 3) {
+                        continue 2;
+                    }
                 }
             }
-            $out[$at] = $label;
+            $out[$at] = implode('', $parts);
             $last = $at;
         }
 
