@@ -79,6 +79,26 @@ class ImageService
     }
 
     /**
+     * A separate copy of an already stored image (with its own variants), for a post that
+     * should show the same photo as another one, e.g. an opinion column and the news story
+     * it responds to. A copy, so deleting one post never removes the other's image.
+     */
+    public function copyOf(?string $path): ?string
+    {
+        $disk = Storage::disk('public');
+        if (blank($path) || ! $disk->exists($path)) {
+            return null;
+        }
+        $copy = 'posts/' . Str::random(24) . '.jpg';
+        if (! $disk->copy($path, $copy)) {
+            return null;
+        }
+        $this->makeVariants($copy);
+
+        return $copy;
+    }
+
+    /**
      * Generate the per-placement 16:9 crops (hero/card/thumb) for a stored
      * image. Center-crops to 16:9, resizes, saves as JPEG. Safe to re-run.
      */
