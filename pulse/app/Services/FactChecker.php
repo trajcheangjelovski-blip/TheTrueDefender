@@ -190,6 +190,9 @@ class FactChecker
             . ($research ? "\n\n=== RESEARCH PACKAGE (event identity) ===\n" . \App\Services\ResearchAnalyst::identityBlock($research) . \App\Services\ResearchAnalyst::developingBlock($research) : '')
             . "\n\n=== SOURCE EXCERPTS ==={$evidence}"
             . "\n\n" . \App\Support\NewsCalendar::block()
+            . "\n\nJUDGE ONLY AGAINST THE SOURCES: flag a claim only when the source excerpts or research package "
+            . 'contradict it or do not state it. Never flag a claim because of what you remember about who holds an '
+            . 'office, election results, or whether an event has happened.'
             . "\n\nOUTPUT LIMITS: list each problem ONCE (at most " . self::MAX_ISSUES . "), most serious first. Put only real "
             . 'problems in issues — never a claim you found supported. Keep each problem and fix to one or two sentences.';
 

@@ -26,6 +26,10 @@ class NewsCalendar
         return 'CALENDAR (' . $tz . ', last 7 days): ' . implode('; ', $days) . ".\n"
             . 'Look weekdays up here, never work them out. A weekday in a source means the latest such day on or '
             . 'before that source\'s publication date ("on Saturday" in a story published on a Saturday is that same '
-            . 'day; "last Saturday" is the one before), unless the source says the day is still to come.';
+            . 'day; "last Saturday" is the one before), unless the source says the day is still to come.' . "\n"
+            . 'These dates are real and current, and the sources are genuine news reporting from them. Your own '
+            . 'knowledge ends well before today and is out of date: never treat an event, an office holder, a title or '
+            . 'a date as fictional, hypothetical, "future" or wrong because it differs from what you remember. Only '
+            . 'the sources count.';
     }
 }

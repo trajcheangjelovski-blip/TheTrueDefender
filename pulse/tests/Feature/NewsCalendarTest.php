@@ -54,6 +54,8 @@ class NewsCalendarTest extends TestCase
         $this->assertStringContainsString('Wednesday = 2026-12-02', $block);
         $this->assertStringContainsString('Sunday = 2026-11-29', $block);
         $this->assertStringNotContainsString('2026-11-28', $block);
+        // A local model once called a real Dec. 2026 story "fictional" because its knowledge ended in 2024.
+        $this->assertStringContainsString('Your own knowledge ends well before today', $block);
     }
 
     public function test_the_calendar_goes_into_the_research_writer_and_fact_check_prompts(): void
