@@ -9,15 +9,8 @@ class HomeController extends Controller
 {
     public function index()
     {
-        $featured = Post::published()->where('is_featured', true)
-            ->with(['category', 'author'])
-            ->latest('published_at')
-            ->take(5)->get();
-
-        if ($featured->isEmpty()) {
-            $featured = Post::published()->with(['category', 'author'])
-                ->latest('published_at')->take(5)->get();
-        }
+        // Top stories: chosen by the AI ranking (importance score, coverage, fact-check, age).
+        $featured = \App\Support\StoryRank::topStories(5);
 
         // Trending: editor/AI-pinned stories first, then fill by view count.
         // Opinion posts are forum discussion topics — excluded from Trending.

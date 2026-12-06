@@ -60,6 +60,39 @@ class StoryRank
         return (int) $post->editorial_score + self::coverageBoost($post) + self::verifiedBonus($post) - self::agePenalty($post, $section);
     }
 
+    /**
+     * The homepage top stories: published news from the last $hours, best AI rank first (the same
+     * rank as above, so an important new story beats an older one as its age penalty grows).
+     * Opinion columns are left out while there is news to fill the slider; the newest posts fill
+     * any remaining places. An old post kept the top spot for days while it was the only one
+     * flagged "featured" (6 Dec).
+     *
+     * @return \Illuminate\Support\Collection<int,Post>
+     */
+    public static function topStories(int $n = 5, int $hours = 72): \Illuminate\Support\Collection
+    {
+        $slugs = \App\Models\Category::pluck('slug', 'id');
+        $opinionId = $slugs->search('opinion');
+
+        $ranked = Post::published()->with(['category', 'author'])
+            ->where('published_at', '>=', now()->subHours($hours))
+            ->when($opinionId, fn ($q) => $q->where('category_id', '!=', $opinionId))
+            ->get()
+            ->sortByDesc(fn (Post $p) => [self::rank($p, $slugs[$p->category_id] ?? null), $p->published_at?->getTimestamp()])
+            ->take($n)
+            ->values();
+
+        if ($ranked->count() < $n) {
+            $ranked = $ranked->concat(
+                Post::published()->with(['category', 'author'])
+                    ->whereNotIn('id', $ranked->pluck('id'))
+                    ->latest('published_at')->take($n - $ranked->count())->get()
+            )->values();
+        }
+
+        return $ranked;
+    }
+
     /** e.g. "score 78 + coverage 10 + verified 5 − age 6.0 = 87.0" */
     public static function explain(Post $post, ?string $section): string
     {
