@@ -57,7 +57,7 @@ class OpinionsGenerate extends Command
             ->when($since, fn ($q) => $q->where('published_at', '>=', $since))
             ->orderByDesc('is_featured')->orderByDesc('is_breaking')->orderByDesc('is_trending')
             ->orderByDesc('views')->latest('published_at')
-            ->take($count * 3)->get(['id', 'slug', 'title', 'excerpt', 'body', 'featured_image']);
+            ->take($count * 3)->get(['id', 'slug', 'title', 'excerpt', 'body', 'featured_image', 'source_url', 'sources']);
 
         $topics = $topQuery(now()->subHours(36));
         if ($topics->count() < $count) {
@@ -131,8 +131,15 @@ class OpinionsGenerate extends Command
             } catch (\Throwable $e) {
                 // Leave imageless; the backfill job will heal it later.
             }
-            // No image model (the local AI cannot make images) and a column has no source
-            // articles to take a photo from: use the photo of the story it responds to.
+            // No image model (the local AI cannot make images): take ANOTHER photo from the
+            // story's source articles (the news post used the first one), and only if there is
+            // none, a copy of the news post's photo.
+            if (! $image) {
+                try {
+                    $image = $images->sourcePhoto($topic, skip: 1);
+                } catch (\Throwable) {
+                }
+            }
             $image ??= $images->copyOf($topic->featured_image);
 
             Post::create([

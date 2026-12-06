@@ -287,20 +287,33 @@ class ImageService
         return $this->sourcePhoto($post);
     }
 
-    /** The first usable photo from the post's source articles (originating report first). */
-    public function sourcePhoto(\App\Models\Post $post): ?string
+    /**
+     * The first usable photo from the post's source articles (originating report first).
+     * $skip: leave out the first $skip photos found — an opinion column takes the next photo
+     * of its story, so it does not show the same picture as the news post (which took the first).
+     */
+    public function sourcePhoto(\App\Models\Post $post, int $skip = 0): ?string
     {
         $urls = [$post->source_url];
         foreach ((array) $post->sources as $s) {
             $urls[] = is_array($s) ? ($s['url'] ?? null) : null;
         }
-        foreach (array_slice(array_values(array_unique(array_filter($urls))), 0, 5) as $url) {
+        $seen = [];
+        foreach (array_slice(array_values(array_unique(array_filter($urls))), 0, 5 + $skip) as $url) {
             try {
                 $page = app(\App\Services\ArticleFetcher::class)->extract($url);
             } catch (\Throwable) {
                 continue;
             }
-            if ($id = $this->storeFromUrl($page['image'] ?? null)) {
+            $img = $page['image'] ?? null;
+            if (blank($img) || isset($seen[$img])) {
+                continue;
+            }
+            $seen[$img] = true;
+            if (count($seen) <= $skip) {
+                continue;
+            }
+            if ($id = $this->storeFromUrl($img)) {
                 return $id;
             }
         }
