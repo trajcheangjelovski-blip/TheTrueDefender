@@ -88,7 +88,7 @@ class StoryQueueFlowTest extends TestCase
                 }
             }
         }
-        $this->assertSame('*/10 * * * *', $at['posts:synthesize']);
+        $this->assertSame('1-59/2 * * * *', $at['posts:synthesize']);   // a new story waits ~2 min, not 10
         $this->assertSame('5,20,35,50 * * * *', $at['posts:research']);
         $this->assertSame('2-59/5 * * * *', $at['posts:fix-drafts --reprocess-hours=3']);
     }

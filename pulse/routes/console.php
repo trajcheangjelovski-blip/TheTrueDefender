@@ -32,11 +32,13 @@ Schedule::command('posts:promote-queued --per-run=1')->everyTenMinutes()->withou
 // Brave-search other outlets and write the article under the editorial policy
 // BEFORE promotion, so it can clear the multi-source publish bar. Runs ahead of
 // promote-queued. No-op until a web-search (Brave) key is configured.
-Schedule::command('posts:synthesize --limit=1')->everyTenMinutes()->withoutOverlapping(240)->runInBackground();
+// Every 2 minutes (odd minutes) so a new story starts within ~2 min instead of up to 10;
+// it publishes and finishes the post itself, and waits up to 4 min for the one-story lock.
+Schedule::command('posts:synthesize --limit=1')->cron('1-59/2 * * * *')->withoutOverlapping(240)->runInBackground();
 
 // Freshness updates: for recently PUBLISHED posts, fold in any later coverage.
 // No-op until a web-search key is configured, so it is safe to schedule now.
-// Off the minute posts:synthesize starts (:00, :10, ...), so the two don't race for the one-story lock.
+// If it starts in the same minute as posts:synthesize, the writer waits for the lock (up to 4 min).
 Schedule::command('posts:research --limit=4')->cron('5,20,35,50 * * * *')->withoutOverlapping(240)->runInBackground();
 
 // Self-healing: fix any published post with a missing/broken image — INCLUDING
@@ -49,7 +51,7 @@ Schedule::command('posts:backfill-images --all --limit=3')->everyTenMinutes()->w
 // fetch hiccup) this retries it — re-fetch + rewrite and publish within ~5 min of
 // the failure. Capped at 4 attempts/post so un-fixable pages (video/no-text) stop
 // retrying. No deletion here. Only ever touches AI-ingested drafts.
-// At :02, :07, ... — off the minute posts:synthesize starts, so they don't race for the one-story lock.
+// At :02, :07, ... If it starts in the same minute as posts:synthesize, the writer waits for the lock.
 Schedule::command('posts:fix-drafts --reprocess-hours=3')->cron('2-59/5 * * * *')->withoutOverlapping(240)->runInBackground();
 
 // All clock-anchored jobs below run on New York time (config('app.display_timezone')),
