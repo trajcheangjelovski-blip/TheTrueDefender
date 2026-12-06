@@ -36,7 +36,8 @@ Schedule::command('posts:synthesize --limit=1')->everyTenMinutes()->withoutOverl
 
 // Freshness updates: for recently PUBLISHED posts, fold in any later coverage.
 // No-op until a web-search key is configured, so it is safe to schedule now.
-Schedule::command('posts:research --limit=4')->everyFifteenMinutes()->withoutOverlapping(240)->runInBackground();
+// Off the minute posts:synthesize starts (:00, :10, ...), so the two don't race for the one-story lock.
+Schedule::command('posts:research --limit=4')->cron('5,20,35,50 * * * *')->withoutOverlapping(240)->runInBackground();
 
 // Self-healing: fix any published post with a missing/broken image — INCLUDING
 // opinion columns / manual posts (--all), which have no source_url and were
@@ -48,7 +49,8 @@ Schedule::command('posts:backfill-images --all --limit=3')->everyTenMinutes()->w
 // fetch hiccup) this retries it — re-fetch + rewrite and publish within ~5 min of
 // the failure. Capped at 4 attempts/post so un-fixable pages (video/no-text) stop
 // retrying. No deletion here. Only ever touches AI-ingested drafts.
-Schedule::command('posts:fix-drafts --reprocess-hours=3')->everyFiveMinutes()->withoutOverlapping(240)->runInBackground();
+// At :02, :07, ... — off the minute posts:synthesize starts, so they don't race for the one-story lock.
+Schedule::command('posts:fix-drafts --reprocess-hours=3')->cron('2-59/5 * * * *')->withoutOverlapping(240)->runInBackground();
 
 // All clock-anchored jobs below run on New York time (config('app.display_timezone')),
 // the site's official US editorial timezone — so "daily" means a US calendar day and

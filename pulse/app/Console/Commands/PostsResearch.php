@@ -23,6 +23,13 @@ class PostsResearch extends Command
     public function handle(): int
     {
         $code = self::SUCCESS;
+        // Updating already-published posts waits while a new story is queued to be written:
+        // it held the AI for minutes and the new story lost its turn.
+        if (\App\Support\StoryPipeline::enabled() && ($waiting = \App\Support\StoryPipeline::storyInProgress()) && blank($waiting->review_status)) {
+            $this->info("Story #{$waiting->id} is waiting to be written — freshness updates wait.");
+
+            return $code;
+        }
         $ran = \App\Support\StoryPipeline::exclusive('posts:research', function () use (&$code) {
             $code = (int) $this->laravel->call([$this, 'runStep']);
         });

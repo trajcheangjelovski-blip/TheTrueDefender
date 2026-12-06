@@ -93,7 +93,7 @@ class PostsSynthesize extends Command
                 $this->call('posts:promote-queued', ['--per-run' => 1]);
                 \App\Support\StoryPipeline::finishPublished();   // image + SEO 80+ before the next story
             }
-        });
+        }, $this->option('dry') ? 0 : 240);   // new stories first: wait up to 4 min for a shorter step
         if (! $ran) {
             $this->info('Another story step is running (' . (\App\Support\StoryPipeline::activeStep() ?? 'busy') . ') — one story at a time, trying again next run.');
         }

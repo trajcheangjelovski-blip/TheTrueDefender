@@ -34,7 +34,7 @@ class StoryPipeline
      * Run $fn while holding the pipeline lock. Returns false (without running)
      * when another story step holds it.
      */
-    public static function exclusive(string $name, callable $fn): bool
+    public static function exclusive(string $name, callable $fn, int $waitSeconds = 0): bool
     {
         if (! self::enabled()) {
             $fn();
@@ -42,7 +42,14 @@ class StoryPipeline
             return true;
         }
         $lock = Cache::lock(self::LOCK, 14400);
-        if (! $lock->get()) {
+        // $waitSeconds: wait for a short step to finish instead of giving up. The scheduler starts
+        // several story steps in the same second; the one that writes new stories kept losing.
+        try {
+            $got = $waitSeconds > 0 ? $lock->block($waitSeconds) : $lock->get();
+        } catch (\Illuminate\Contracts\Cache\LockTimeoutException) {
+            $got = false;
+        }
+        if (! $got) {
             return false;
         }
         Cache::put(self::ACTIVE, $name, 14400);
