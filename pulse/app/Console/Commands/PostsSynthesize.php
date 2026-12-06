@@ -43,7 +43,10 @@ class PostsSynthesize extends Command
      */
     private function slotCandidates(\Illuminate\Support\Collection $posts): \Illuminate\Support\Collection
     {
-        if (! (bool) (int) Setting::get('research_top_candidates_only', '1')) {
+        // No daily cap (the AI runs on our own PC, research costs nothing): every queued story
+        // may be researched; SectionTurn already decides the order. Holding back a story the
+        // ranked queue picked left it "in progress" for hours and stopped new stories.
+        if (! (bool) (int) Setting::get('research_top_candidates_only', '1') || \App\Support\DailyCap::cap() <= 0) {
             return $posts;
         }
         [$start, $end] = \App\Support\DailyCap::window();
@@ -59,7 +62,7 @@ class PostsSynthesize extends Command
 
         $taken = [];
         $out = collect();
-        foreach ($posts->sortByDesc(fn ($p) => \App\Support\SectionPriority::bonus($p->category_id) + \App\Support\StoryRank::rank($p, $slugs[$p->category_id] ?? null)) as $p) {
+        foreach ($posts as $p) {   // already in SectionTurn order (runStep)
             $slug = $slugs[$p->category_id] ?? '?';
             if ($p->is_breaking) {
                 $out->push($p);   // the fast lane always researches breaking news
@@ -125,8 +128,12 @@ class PostsSynthesize extends Command
             ->limit(200)
             ->get()
             ->filter(fn ($p) => blank($p->web_researched_at) || \App\Services\StorySynthesizer::retryDue($p, 30));
-        // Priority section first (stable sort keeps the score order within each group).
-        $posts = $posts->sortByDesc(fn ($p) => \App\Support\SectionPriority::bonus($p->category_id))->values();
+        // Urgent first, then each section's reserved daily slots, then best score (SectionTurn).
+        $slugs = \App\Models\Category::pluck('slug', 'id');
+        $used = \App\Support\SectionTurn::usedToday();
+        $released = \App\Support\DailyCap::released();
+        $posts = $posts->sort(fn ($a, $b) => \App\Support\SectionTurn::key($slugs[$a->category_id] ?? null, (int) $a->editorial_score, (bool) $a->is_breaking, $used, $released)
+            <=> \App\Support\SectionTurn::key($slugs[$b->category_id] ?? null, (int) $b->editorial_score, (bool) $b->is_breaking, $used, $released))->values();
         $posts = $this->slotCandidates($posts)->take($limit)->values();
 
         if ($posts->isEmpty()) {

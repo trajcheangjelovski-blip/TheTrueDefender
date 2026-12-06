@@ -459,13 +459,18 @@ class IngestService
         [$start, $end] = \App\Support\DailyCap::window();
         $now = now($start->getTimezone());
         $inWindow = $now->gte($start->copy()->subMinutes(30)) && $now->lte($end);
-        $prio = \App\Support\SectionPriority::categoryId();
+        // Urgent first, then each section's reserved daily slots, then best score (SectionTurn).
+        $used = \App\Support\SectionTurn::usedToday();
+        $released = \App\Support\DailyCap::released();
+        $turn = fn ($r) => array_merge(
+            \App\Support\SectionTurn::key($r->source->category?->slug, (int) $r->editorial_score, ! empty($r->payload['urgent']), $used, $released),
+            [-(self::payloadDate($r)?->timestamp ?? 0)],
+        );
 
         $best = IngestedItem::with('source.category')->where('status', 'scored')->get()
             ->filter(fn ($r) => $r->source && $r->source->is_active && is_array($r->payload) && filled($r->payload['link'] ?? null))
             ->filter(fn ($r) => $inWindow || ! empty($r->payload['urgent']))
-            ->sort(fn ($a, $b) => [$a->source->category_id === $prio ? 0 : 1, -(int) $a->editorial_score, -(self::payloadDate($a)?->timestamp ?? 0)]
-                <=> [$b->source->category_id === $prio ? 0 : 1, -(int) $b->editorial_score, -(self::payloadDate($b)?->timestamp ?? 0)])
+            ->sort(fn ($a, $b) => $turn($a) <=> $turn($b))
             ->first();
         if (! $best) {
             return null;
