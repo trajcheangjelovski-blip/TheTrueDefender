@@ -8,9 +8,10 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 
 /**
- * Raises a single post's on-page SEO to target: concise title-derived focus
- * keyword, proper meta, H2 subheadings, keyword in the intro, readability,
- * validated links — then re-scores. Facts and the title/slug are never changed.
+ * Raises a single post's on-page SEO to target: a headline phrase the article
+ * itself uses as focus keyword, proper meta, 2-3 H2 subheadings inserted between
+ * existing paragraphs, validated links — then re-scores. No sentence of the body,
+ * no fact and neither the title nor the slug is changed.
  *
  * Shared by the posts:seo-boost bulk command (past posts) and IngestService
  * (new posts that land under target after the normal rewrite/optimize).
@@ -33,13 +34,22 @@ class SeoBooster
             return (int) ($post->seo_score ?? 0);
         }
 
-        $seoData = $this->generate($post, (string) $key);
+        // The focus keyword is a phrase of the headline that the article itself uses (in the
+        // opening paragraph where possible). A headline phrase the text never uses ("space-based
+        // weapon" when the article says "space weapon") failed three checks on every post.
+        $keyword = self::pickKeyword((string) $post->title, (string) $post->body);
+        $seoData = $this->generate($post, (string) $key, $keyword);
         if ($seoData) {
-            $post->forceFill([
-                'focus_keyword' => $seoData['focus_keyword'],
-                'meta_title' => $seoData['meta_title'],
-                'meta_description' => $seoData['meta_description'],
-            ])->saveQuietly();
+            $post->forceFill(self::checkedMeta($post, $seoData))->saveQuietly();
+        }
+
+        // 2-3 short subheadings for a long article without any (no sentence is changed).
+        try {
+            if ($body = $this->withSubheadings($post)) {
+                $post->forceFill(['body' => $body])->saveQuietly();
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning("SEO subheadings #{$post->id}: " . $e->getMessage());
         }
 
         // Validated internal/external links on the new body.
@@ -81,7 +91,7 @@ class SeoBooster
      *
      * @return array{focus_keyword:string,meta_title:string,meta_description:string}|null
      */
-    private function generate(Post $post, string $key): ?array
+    private function generate(Post $post, string $key, ?string $keyword = null): ?array
     {
         // Meta fields only. The body is NEVER rewritten here: the old body pass
         // planted the headline keyword in the first paragraph and 3-4 more times,
@@ -102,6 +112,9 @@ class SeoBooster
           fact and naturally containing the focus_keyword. Accurate — no clickbait, no
           exaggeration, nothing the article doesn't support.
         SYS;
+        if ($keyword) {
+            $system .= "\nUse exactly this focus_keyword (it is in the title and the article): \"{$keyword}\".";
+        }
 
         $response = Http::withToken(trim($key))->timeout(90)
             ->retry(2, 1000, \App\Support\OpenAiRetry::when(), throw: false)
@@ -141,5 +154,164 @@ class SeoBooster
             'meta_title' => Str::limit(trim($data['meta_title']), 60, ''),
             'meta_description' => Str::limit(trim($data['meta_description']), 170, ''),
         ];
+    }
+
+    /**
+     * The best 2-3 word headline phrase for the focus keyword: one the article uses in its
+     * opening paragraph and at a natural density (0.3-2.5%), else one it uses at all.
+     * Null when the article uses no headline phrase (the AI then picks one).
+     */
+    public static function pickKeyword(string $title, string $bodyHtml): ?string
+    {
+        $norm = fn (string $s) => str_replace(["\u{2018}", "\u{2019}"], "'",
+            mb_strtolower(trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($s), ENT_QUOTES | ENT_HTML5, 'UTF-8')))));
+        $text = $norm($bodyHtml);
+        $words = max(1, str_word_count($text));
+        preg_match('/<p[^>]*>(.*?)<\/p>/is', $bodyHtml, $m);
+        $lead = $norm($m[1] ?? '');
+
+        $stop = ['a', 'an', 'the', 'and', 'or', 'of', 'in', 'on', 'at', 'to', 'for', 'by', 'with', 'from', 'as', 'is', 'are', 'was',
+            'be', 'after', 'before', 'over', 'into', 'its', 'his', 'her', 'their', 'says', 'said', 'say', 'not', 'but', 'than', 'that', 'this', 'new'];
+        $tokens = array_values(array_filter(preg_split('/\s+/u', trim(preg_replace("/[^\p{L}\p{N}\s'-]+/u", ' ', $norm($title))))));
+        $best = null;
+        $bestScore = 0;
+        foreach ([3, 2] as $n) {
+            for ($i = 0; $i + $n <= count($tokens); $i++) {
+                $gram = array_slice($tokens, $i, $n);
+                if (in_array($gram[0], $stop, true) || in_array($gram[$n - 1], $stop, true) || mb_strlen(implode('', $gram)) < 6) {
+                    continue;
+                }
+                $phrase = implode(' ', $gram);
+                $count = preg_match_all('/(?<![\p{L}\p{N}])' . preg_quote($phrase, '/') . '(?![\p{L}\p{N}])/u', $text);
+                if ($count === 0) {
+                    continue;
+                }
+                $density = $count / $words * 100;
+                $score = 1
+                    + (str_contains($lead, $phrase) ? 4 : 0)
+                    + ($density >= 0.3 && $density <= 2.5 ? 2 : 0)
+                    + ($n === 3 ? 0.5 : 0)                       // more specific, when it is just as well used
+                    + min($count, 6) / 10;
+                if ($score > $bestScore) {
+                    [$best, $bestScore] = [$phrase, $score];
+                }
+            }
+        }
+
+        return $best;
+    }
+
+    /**
+     * Meta fields as saved: the title must contain the focus keyword (else the headline is
+     * used when it fits and contains it), and the description is kept to 160 characters.
+     *
+     * @param  array{focus_keyword:string,meta_title:string,meta_description:string}  $seo
+     * @return array<string,string>
+     */
+    public static function checkedMeta(Post $post, array $seo): array
+    {
+        $kw = mb_strtolower(trim($seo['focus_keyword']));
+        $metaTitle = trim($seo['meta_title']);
+        if ($kw !== '' && ! str_contains(mb_strtolower($metaTitle), $kw)) {
+            $title = trim((string) $post->title);
+            if (str_contains(mb_strtolower($title), $kw) && mb_strlen($title) <= 60) {
+                $metaTitle = $title;
+            }
+        }
+        $desc = trim($seo['meta_description']);
+        if (mb_strlen($desc) > 160) {
+            $cut = mb_substr($desc, 0, 160);
+            $stop = (int) mb_strrpos($cut, '.');
+            $desc = $stop >= 110
+                ? mb_substr($cut, 0, $stop + 1)
+                : rtrim(mb_substr($cut, 0, (int) mb_strrpos(mb_substr($cut, 0, 158), ' ')), " ,;:-") . '…';
+        }
+
+        return ['focus_keyword' => $seo['focus_keyword'], 'meta_title' => $metaTitle, 'meta_description' => $desc];
+    }
+
+    /**
+     * 2-3 short <h2> subheadings for an article of 350+ words with none. The AI only names the
+     * sections; code inserts them between existing paragraphs, so no sentence changes. A heading
+     * is kept only if it is a short label whose names and numbers all appear in the article.
+     */
+    public function withSubheadings(Post $post): ?string
+    {
+        $body = (string) $post->body;
+        if (stripos($body, '<h2') !== false || stripos($body, '<h3') !== false || str_word_count(strip_tags($body)) < 350) {
+            return null;
+        }
+        preg_match_all('#<p\b[^>]*>.*?</p>#is', $body, $m, PREG_OFFSET_CAPTURE);
+        $paras = $m[0];
+        if (count($paras) < 6) {
+            return null;
+        }
+        $list = '';
+        foreach ($paras as $i => [$html]) {
+            $list .= '[' . ($i + 1) . '] ' . Str::limit(trim(html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8')), 400) . "\n";
+        }
+
+        $system = <<<'SYS'
+        You add subheadings to a finished news article so readers can scan it. Do not change the
+        article. Choose 2 or 3 places where a new part of the story begins and give each a short,
+        plain, factual subheading (2 to 6 words, no quotation marks, no question, no clickbait).
+        Use only names, places and numbers that appear in the paragraphs that follow it. Never
+        put a subheading before paragraph 3, and leave at least 2 paragraphs between subheadings.
+        SYS;
+        $data = (new AiClient)->json('seo_subheadings', $system, "HEADLINE: {$post->title}\n\nPARAGRAPHS:\n{$list}", [
+            'subheadings' => ['type' => 'array', 'maxItems' => 3, 'items' => [
+                'type' => 'object',
+                'properties' => ['before_paragraph' => ['type' => 'integer'], 'text' => ['type' => 'string']],
+                'required' => ['before_paragraph', 'text'],
+                'additionalProperties' => false,
+            ]],
+        ], \App\Support\AiModels::writer(), 120);
+
+        $headings = self::validSubheadings((array) ($data['subheadings'] ?? []), $body, count($paras));
+        if (count($headings) < 2) {
+            return null;
+        }
+        krsort($headings);   // insert from the end so earlier offsets stay valid
+        foreach ($headings as $before => $text) {
+            $offset = $paras[$before - 1][1];
+            $body = substr($body, 0, $offset) . '<h2>' . e($text) . "</h2>\n" . substr($body, $offset);
+        }
+        if (\App\Support\ArticleSections::found($body, \App\Support\PublishGate::isOpinion($post))) {
+            return null;   // never add a switched-off section ("Key Takeaways", "Our Take", ...)
+        }
+
+        return $body;
+    }
+
+    /**
+     * @param  array<int,array{before_paragraph:int,text:string}>  $raw
+     * @return array<int,string> paragraph number (1-based) => heading text
+     */
+    public static function validSubheadings(array $raw, string $bodyHtml, int $paragraphs): array
+    {
+        $text = mb_strtolower(html_entity_decode(strip_tags($bodyHtml), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        $out = [];
+        $last = -10;
+        $raw = collect($raw)->filter(fn ($h) => is_array($h))->sortBy(fn ($h) => (int) ($h['before_paragraph'] ?? 0))->values()->all();
+        foreach ($raw as $h) {
+            $at = (int) ($h['before_paragraph'] ?? 0);
+            $label = trim(preg_replace('/\s+/u', ' ', strip_tags((string) ($h['text'] ?? ''))), " \t.:");
+            $n = str_word_count($label);
+            if ($at < 3 || $at > $paragraphs - 1 || $at - $last < 3 || $n < 2 || $n > 7 || mb_strlen($label) > 60
+                || preg_match('/["\x{201C}\x{201D}?!]/u', $label)) {
+                continue;
+            }
+            // Every name (a capitalised word after the first) and every number must be in the article.
+            preg_match_all('/(?<!^)\b(\p{Lu}[\p{L}\'-]+|\d[\d,.]*)/u', $label, $names);
+            foreach ($names[1] as $name) {
+                if (! str_contains($text, mb_strtolower($name))) {
+                    continue 2;
+                }
+            }
+            $out[$at] = $label;
+            $last = $at;
+        }
+
+        return $out;
     }
 }
