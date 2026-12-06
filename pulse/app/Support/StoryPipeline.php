@@ -141,6 +141,12 @@ class StoryPipeline
             if (! $post->is_breaking && ! $inWindow) {
                 continue;   // outside the publishing window only breaking news moves
             }
+            // A "ready" story the publish gate rejects (stale, too short, a wording rule) cannot be
+            // published by waiting, so it must not hold up the next story (one did for 3 hours on 6 Dec).
+            if ($post->review_status === 'ready'
+                && PublishGate::failures($post, $post->is_breaking ? \App\Services\BreakingPublisher::minSources() : null) !== []) {
+                continue;
+            }
             if (DailyCap::remainingFor($slugs[$post->category_id] ?? null, (bool) $post->is_breaking) > 0) {
                 return $post;
             }

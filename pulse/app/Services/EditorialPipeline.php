@@ -46,14 +46,17 @@ class EditorialPipeline
     public function processDraft(Post $post, int $minSources): ?string
     {
         $sources = $this->gatherSources($post, max(0, (int) Setting::get('max_sources_per_post', 4)));
+        // Too little coverage yet: hold as needs_research, so posts:synthesize retries it every 30
+        // minutes (at most 3 times) while the next story is picked up. Left unmarked it counted as
+        // "the story in progress" and stopped all new stories for 3 hours (6 Dec).
         if (count($sources) < $minSources) {
-            return 'only ' . count($sources) . " usable source(s) (need {$minSources})";
+            return $this->holdForResearch($post, new AiClient(maxCalls: 0), WebResearcher::$requests, 'only ' . count($sources) . " usable source(s) (need {$minSources})");
         }
 
         // Not enough credible evidence: say so now, before any paid writing call.
         $assessment = SourcePacket::assess($sources);
         if (! $assessment['sufficient']) {
-            return 'needs reporting: ' . implode(' ', $assessment['reasons']);
+            return $this->holdForResearch($post, new AiClient(maxCalls: 0), WebResearcher::$requests, 'needs reporting: ' . implode(' ', $assessment['reasons']));
         }
 
         $ai = new AiClient;
