@@ -69,7 +69,14 @@ class StorySynthesizer
         }
 
         try {
-            return $this->pipeline->processDraft($post, $minSources);
+            $why = $this->pipeline->processDraft($post, $minSources);
+            \App\Support\StoryPipeline::noteSuccess();
+
+            return $why;
+        } catch (\Throwable $e) {
+            \App\Support\StoryPipeline::noteCrash($post, $e);
+
+            return 'failed: ' . mb_substr($e->getMessage(), 0, 200);
         } finally {
             $lock->release();
         }

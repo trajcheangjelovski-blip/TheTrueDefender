@@ -25,6 +25,51 @@ class StoryPipeline
     /** Max age of a queued story that still holds up ingestion. */
     private const WAITING_HOURS = 3;
 
+    private const FAIL_STREAK = 'story-pipeline:fail-streak';
+
+    private const PAUSED_UNTIL = 'story-pipeline:paused-until';
+
+    /**
+     * One failed story never stops the others: a story whose processing crashes (AI timeout,
+     * home PC offline) twice is set aside (needs_research, retried later like any held story)
+     * and the next story goes ahead. Only when stories fail several times IN A ROW
+     * (setting pipeline_pause_after_failures, default 5) does the pipeline pause, for
+     * pipeline_pause_minutes (default 30). One success resets the count.
+     */
+    public static function noteCrash(Post $post, \Throwable $e): void
+    {
+        $key = "story-crash:{$post->id}";
+        $crashes = (int) Cache::get($key, 0) + 1;
+        Cache::put($key, $crashes, now()->addDay());
+        if ($crashes >= 2 && $post->status === 'draft') {
+            $post->forceFill(['review_status' => 'needs_research', 'web_researched_at' => now()])->saveQuietly();
+            \App\Services\StorySynthesizer::noteRetry($post);
+        }
+
+        $streak = (int) Cache::get(self::FAIL_STREAK, 0) + 1;
+        Cache::put(self::FAIL_STREAK, $streak, now()->addHours(12));
+        $max = max(1, (int) Setting::get('pipeline_pause_after_failures', 5));
+        \Illuminate\Support\Facades\Log::warning("Story #{$post->id} failed ({$crashes}x; {$streak} in a row): " . $e->getMessage());
+        if ($streak >= $max) {
+            $minutes = max(5, (int) Setting::get('pipeline_pause_minutes', 30));
+            Cache::put(self::PAUSED_UNTIL, now()->addMinutes($minutes)->toIso8601String(), now()->addMinutes($minutes));
+            \Illuminate\Support\Facades\Log::error("Story pipeline paused for {$minutes} min: {$streak} stories failed in a row (last: " . $e->getMessage() . ')');
+        }
+    }
+
+    public static function noteSuccess(): void
+    {
+        Cache::forget(self::FAIL_STREAK);
+    }
+
+    /** Why the pipeline is paused, or null. */
+    public static function paused(): ?string
+    {
+        $until = Cache::get(self::PAUSED_UNTIL);
+
+        return $until ? 'paused until ' . \Illuminate\Support\Carbon::parse($until)->format('H:i') . ' UTC after ' . (int) Cache::get(self::FAIL_STREAK, 0) . ' failures in a row' : null;
+    }
+
     public static function enabled(): bool
     {
         return (bool) (int) Setting::get('one_story_at_a_time', '1');
@@ -36,6 +81,9 @@ class StoryPipeline
      */
     public static function exclusive(string $name, callable $fn, int $waitSeconds = 0): bool
     {
+        if (self::paused()) {
+            return false;   // many stories failed in a row: wait, then try again
+        }
         if (! self::enabled()) {
             $fn();
 
@@ -112,6 +160,9 @@ class StoryPipeline
     /** Should feed ingestion wait? (a story step is running, or a story is next in line) */
     public static function holdIngest(): ?string
     {
+        if ($paused = self::paused()) {
+            return $paused;
+        }
         if (! self::enabled()) {
             return null;
         }
