@@ -2301,3 +2301,29 @@ img { max-width: 100%; display: block; }
   .feat-main .story-content p { display: none; }
   .feat-title { font-size: 1.15rem !important; line-height: 1.25; }
 }
+
+/* Top Stories slider on phones (7 Dec 2026): the arrows sat on the summary and the
+   photo showed through the text. On phones: badge, headline (max 3 lines) and the
+   button only, on a darker base; arrows move to the bottom-right next to the dots. */
+@media (max-width: 720px) {
+  .slide-scrim {
+    background: linear-gradient(to top,
+      rgba(4, 5, 10, 0.98) 0%, rgba(4, 5, 10, 0.94) 35%, rgba(4, 5, 10, 0.7) 55%,
+      rgba(4, 5, 10, 0.25) 75%, rgba(4, 5, 10, 0.05) 100%);
+  }
+  .slide-content { padding: 20px 18px 62px; gap: 10px; }
+  .slide-content p, .slide-content .story-author { display: none; }
+  .slide-content h1, .slide-content h2 {
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+    line-height: 1.15; text-shadow: 0 2px 10px rgba(0, 0, 0, 0.6);
+  }
+  .slider-arrow { top: auto; bottom: 12px; transform: none; width: 36px; height: 36px; z-index: 6; }
+  .slider-arrow:hover { transform: none; }
+  .slider-arrow.prev { left: auto; right: 56px; }
+  .slider-arrow.next { right: 14px; }
+  .slider-footer { padding: 0 110px 28px 18px; }
+  .slider-dots { gap: 6px; }
+  .slider-dots .dot { width: 18px; }
+  .slider-dots .dot.active { width: 36px; }
+  .slider-count { display: none; }
+}
