@@ -131,6 +131,15 @@ class SourcePolicyTest extends TestCase
         $this->assertStringContainsString('smaller and local outlets', SourcePolicy::writerNote(SourcePolicy::decide($this->story('https://www.foxnews.com/a'), [], 1, 2)));
     }
 
+    public function test_a_single_source_story_names_its_outlet(): void
+    {
+        $v = SourcePolicy::decide($this->story('https://www.foxnews.com/a'), [], 1, 2);
+        $body = '<p>According to the report, the rule could change. Later, the report says more; the article says so.</p>';
+        $this->assertSame('<p>According to Fox News, the rule could change. Later, Fox News reported more; Fox News reported so.</p>',
+            SourcePolicy::nameOutlet($body, $v));
+        $this->assertSame($body, SourcePolicy::nameOutlet($body, []), 'no known outlet: unchanged');
+    }
+
     public function test_same_story_matching(): void
     {
         $this->assertTrue(SourcePolicy::sameStory('Thomas Begay, last of original Navajo Code Talkers, dies at 101', 'Navajo Code Talker Thomas Begay dies at 101'));

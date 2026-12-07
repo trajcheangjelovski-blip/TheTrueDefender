@@ -130,7 +130,7 @@ class EditorialPipeline
         $post->forceFill([
             'title' => $draft['headline'] ?: $post->title,      // slug was set at ingest and does not change
             'excerpt' => $draft['excerpt'] ?: $post->excerpt,
-            'body' => $draft['body'],
+            'body' => \App\Support\SourcePolicy::nameOutlet($draft['body'], $verification),
             'takeaways' => \App\Support\ArticleSections::takeaways($draft['takeaways'] ?? []),
             'meta_title' => $draft['meta_title'] ?: $post->meta_title,
             'meta_description' => $draft['meta_description'] ?: $post->meta_description,

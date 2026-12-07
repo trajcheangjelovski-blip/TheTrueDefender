@@ -163,6 +163,7 @@ class SourcePolicy
             . '. Make ONE fuller article than that report alone: the other packets (smaller and local outlets, official pages) may add '
             . 'details, quotes, reactions and dated background, each attributed to the outlet or record that reported it. '
             . 'If the material is thin, write a shorter accurate article rather than padding it, with a headline that claims no more than the reports do. '
+            . 'Name the outlet every time ("' . $outlet . ' reported"): never write "the report says" or "according to the report". '
             . 'Write in your own words, never closely following any source\'s wording or structure.';
     }
 
@@ -178,6 +179,32 @@ class SourcePolicy
             . "packets are allowed when those packets state them. Flag as CRITICAL a claim from it "
             . "stated as independently established fact without attribution, an allegation presented as fact, and any text saying or "
             . "implying that other outlets confirmed the story.\n";
+    }
+
+    /**
+     * A story names the outlet it rests on: "according to the report" -> "according to Fox News".
+     * The publish gate rejects those vague phrases, and the reader should see who reported it
+     * (7 Dec: #89 was written well but blocked for one "According to the report").
+     */
+    public static function nameOutlet(string $body, ?array $verification): string
+    {
+        $v = (array) $verification;
+        $outlet = trim((string) ($v['outlet'] ?? ''));
+        if ($outlet === '') {   // the outlet whose report started the story, also when others confirm it
+            return $body;
+        }
+        $map = [
+            'according to the new report' => "according to {$outlet}", 'according to the report' => "according to {$outlet}",
+            'the new report says' => "{$outlet} reported", 'the new report adds' => "{$outlet} added",
+            'the report also says' => "{$outlet} also reported", 'the report says' => "{$outlet} reported",
+            'the report adds' => "{$outlet} added", 'the article says' => "{$outlet} reported",
+        ];
+        foreach ($map as $from => $to) {
+            $body = preg_replace_callback('/\b' . preg_quote($from, '/') . '\b/i',
+                fn ($m) => ctype_upper($m[0][0]) ? Str::ucfirst($to) : $to, $body);
+        }
+
+        return $body;
     }
 
     // ── Free re-checks of held stories (no AI) ─────────────────────────────────
