@@ -137,6 +137,12 @@ class SeoOptimizer
                 \Illuminate\Support\Facades\Log::warning("SEO suggestion for post {$model->id} rejected ({$field}): unsupported \"" . implode('", "', $bad) . '"');
                 continue;
             }
+            // Nor a legal conclusion or a legal rule without its condition (#92, 7 Dec: "contradicting state law").
+            if ($model instanceof Post && $field !== 'focus_keyword'
+                && ($bad = \App\Support\ReportingCheck::metaProblems($suggestion, $model->title . "\n" . (string) $model->body))) {
+                \Illuminate\Support\Facades\Log::warning("SEO suggestion for post {$model->id} rejected ({$field}): " . implode('; ', $bad));
+                continue;
+            }
             if ($overwrite || blank($model->{$field})) {
                 if ($model->{$field} !== $suggestion) {
                     $model->{$field} = $suggestion;

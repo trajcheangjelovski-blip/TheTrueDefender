@@ -84,7 +84,11 @@ class ResearchAnalyst
 
         2. DATES — never interchangeable:
            - event_date: when the underlying incident happened (YYYY-MM-DD; "" if no packet establishes it), and
-             event_date_basis: which packet/sentence establishes it.
+             event_date_basis: which packet/sentence establishes it, in ONE short sentence quoting the packet's words
+             (never think aloud there). When the news is a later step about an older incident (a finding, ruling,
+             resignation, retirement, lawsuit, sentencing or a new report), event_date is the OLDER incident's date
+             if a packet gives it (a month and year only: use the first day of that month and say so); the new step
+             is the latest_development. Never compute a date from relative words such as "last month": use "".
            - each packet's own published / updated time (from its header).
            - latest_development: the newest MATERIAL change in the packets (new announcement, arrest, ruling,
              evacuation change, casualty update…) with its date, YYYY-MM-DD.
@@ -99,13 +103,20 @@ class ResearchAnalyst
 
         4. FACTS. confirmed_facts: each established fact with the packet numbers that state it (prefer official /
            primary packets). quotes: verbatim and CONTINUOUS (never join two remarks), with speaker, packet, the occasion (which interview or appearance) and its date YYYY-MM-DD ("" if no packet states it) — a statement made in an earlier interview is not a statement made at a later event. chronology: dated steps in order.
+           LAWS AND RULES (any story, not only politics): when a packet says what a law, regulation or policy requires
+           or punishes, add it to legal (layer law_permits_or_requires, status statute_or_rule) with EVERY condition
+           word for word (knowingly, intentionally, if convicted, a threshold). What an institution, court or
+           prosecutor actually found or charged goes to legal too (layer what_was_found; status internal_finding,
+           criminal_charge or court_ruling), with exactly what was found.
            background: older context, each with its date. conflicts: where packets disagree. unverified: claims a
            single unclear packet makes that should not be stated as fact. missing_evidence: what we would need.
            ongoing = true for developing situations (fires, evacuations, storms, investigations, trials,
            elections, emergencies) whose status can change within hours.
 
         5. EDITORIAL. angle: the verified reason this deserves coverage today, leading with the latest
-           development. reader_questions: what readers will want answered. needs_more_research = true when the
+           development. The angle and the latest_development summary keep every legal condition the packets give
+           and never say anyone broke, violated or defied a law unless a court, regulator or official finding in a
+           packet says so. reader_questions: what readers will want answered. needs_more_research = true when the
            event, its date or the latest development cannot be established from the packets. A story reported by
            only ONE outlet is not by itself a reason for needs_more_research: one credible outlet's own reporting may be
            written up with attribution.
@@ -237,8 +248,8 @@ class ResearchAnalyst
                 'limitations' => $str, 'source_kind' => ['type' => 'string', 'enum' => ['primary_release', 'news_report']], 'packets' => $ints,
             ])],
             'legal' => ['type' => 'array', 'items' => $obj([
-                'layer' => ['type' => 'string', 'enum' => ['voters_decide_now', 'government_intends', 'law_permits_or_requires']],
-                'status' => ['type' => 'string', 'enum' => ['non_binding_referendum', 'binding_referendum', 'consultation', 'citizen_initiative', 'government_commitment', 'court_ruling', 'constitutional_requirement', 'possible_future_process']],
+                'layer' => ['type' => 'string', 'enum' => ['voters_decide_now', 'government_intends', 'law_permits_or_requires', 'what_was_found']],
+                'status' => ['type' => 'string', 'enum' => ['non_binding_referendum', 'binding_referendum', 'consultation', 'citizen_initiative', 'government_commitment', 'court_ruling', 'constitutional_requirement', 'possible_future_process', 'statute_or_rule', 'internal_finding', 'criminal_charge']],
                 'statement' => $str, 'proceedings' => ['type' => 'string', 'enum' => ['none', 'ongoing', 'appealed', 'unknown']],
                 'source_kind' => ['type' => 'string', 'enum' => ['official_document', 'court_decision', 'news_report']], 'packets' => $ints,
             ])],

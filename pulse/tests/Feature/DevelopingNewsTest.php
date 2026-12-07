@@ -268,7 +268,7 @@ class DevelopingNewsTest extends TestCase
 
     private function evidenceText(): string
     {
-        return 'Ukrainian President Volodymyr Zelenskyy said Russia launched overnight attacks on Ukraine’s energy infrastructure and that Kyiv received no advance warning from partner countries before the first wave. '
+        return 'Ukrainian President Volodymyr Zelenskyy said Monday that Russia launched overnight attacks on Ukraine’s energy infrastructure and that Kyiv received no advance warning from partner countries before the first wave. '
             . 'Ukrainian Air Force spokesperson Yurii Ihnat said Ukraine had not been warned before the first wave of strikes on power plants in Kyiv. Zelenskyy later said the barrage struck 28 substations and other critical energy facilities, '
             . 'leaving more than half a million people without electricity, heat and water. Secretary of State Marco Rubio said he had no information about the previous night’s attack and mentioned a software problem with the early warning system a few nights ago. '
             . 'Ukraine has also complained about slowed deliveries of American weapons. On Sunday, Ukraine launched more than 1,000 drones at Russia in one of its largest aerial attacks of the war, setting fire to an oil export terminal and a depot in St. Petersburg. '

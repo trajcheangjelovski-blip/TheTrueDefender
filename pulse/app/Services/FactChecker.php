@@ -182,6 +182,19 @@ class FactChecker
         different events, dates, places, populations, legal questions or stages. Flag as minor an article that tells
         readers that reports differ about a date an official record or transcript in the packets settles, and as
         critical a quotation moved to the wrong appearance.
+        WEEKDAYS: a weekday belongs to the event the source attaches it to. "Told The Post on Sunday" dates the
+        interview, not the report's publication. Flag as critical a weekday moved to a different event (for example a
+        report said to be "published Sunday" when the source dates an interview to Sunday) and any weekday no source gives.
+        LAWS AND LEGAL CONCLUSIONS (any story): every condition a source gives for a law (knowingly, intentionally,
+        willfully, if convicted, above a threshold) is part of the fact. Flag as critical a sentence, headline or excerpt
+        that states what a law requires or punishes without that condition; and any sentence that says in our own voice
+        that a person or institution broke, violated, contradicted, defied or acted "despite" a law when no court,
+        regulator, prosecutor or official finding in the sources says so. An allegation, a criminal charge, an internal
+        finding and a conviction are different statuses: flag one presented as another.
+        OLD EVENTS NEWLY REPORTED: when the underlying incident happened months or years before the report, flag as
+        critical an opening (headline, first two paragraphs) that does not say when it happened or presents it as new.
+        NON-RESPONSES: flag as critical a sentence saying someone did not respond, declined to explain or did not
+        clarify something unless a source says that party did not answer about that same thing.
         EVENT LIFECYCLE: flag as critical a completed event described as ongoing, a result stated that no packet
         reports, and a preview whose scheduled event has passed; flag an ending that repeats the headline or opening.
         Set sensitive=true when the story involves deaths, injuries, minors, sexual crimes, or criminal
@@ -250,6 +263,9 @@ class FactChecker
         // match the sources and the body (HeadlineClaimCheck; 7 Dec, "Last Original Navajo Code Talker").
         if (! $opinion) {
             $issues = array_merge($issues, \App\Support\HeadlineClaimCheck::findings($title, $bodyHtml, $sources, $excerpt));
+            // Weekdays tied to the wrong event, legal conclusions and dropped legal conditions, old events left
+            // undated in the opening (ReportingCheck; 7 Dec, #92 Texas A&M: "published Sunday", "contradicts state law").
+            $issues = array_merge($issues, \App\Support\ReportingCheck::findings($title, $bodyHtml, $sources, $excerpt, $research));
         }
         // A "finding" with no real explanation (e.g. problem = "critical") is
         // malformed model output: keep it visible to the editor, but as minor —

@@ -135,8 +135,8 @@ class EditorialPipeline
             'excerpt' => $draft['excerpt'] ?: $post->excerpt,
             'body' => \App\Support\SourcePolicy::nameOutlet($draft['body'], $verification),
             'takeaways' => \App\Support\ArticleSections::takeaways($draft['takeaways'] ?? []),
-            'meta_title' => $draft['meta_title'] ?: $post->meta_title,
-            'meta_description' => $draft['meta_description'] ?: $post->meta_description,
+            'meta_title' => self::safeMeta($draft['meta_title'] ?? '', $draft, $post->meta_title ?: \Illuminate\Support\Str::limit((string) $draft['headline'], 60, '')),
+            'meta_description' => self::safeMeta($draft['meta_description'] ?? '', $draft, $post->meta_description ?: \Illuminate\Support\Str::limit((string) ($draft['excerpt'] ?? ''), 160)),
             'sources' => $this->sourceRecords($sources, $fc),
             'story_type' => $draft['story_type'],
             'policy_version' => EditorialPolicy::version(),
@@ -300,6 +300,31 @@ EDITOR NOTE: " . $opts['note'] : ''),
      * Fix passes allowed after the first fact-check (stage 7 retry limit): setting
      * max_fix_passes, default 2, capped at 6. Each pass is one writer call + one re-check.
      */
+    /**
+     * The writer's meta title / description, unless it claims more than the checked article: a superlative or a
+     * legal conclusion the article does not state (#92, 7 Dec: "contradicting state law requiring mandatory
+     * termination"). The fact-check reads the headline, excerpt and body, not the meta text.
+     */
+    public static function safeMeta(string $meta, array $draft, ?string $fallback): ?string
+    {
+        $meta = trim($meta);
+        if ($meta === '') {
+            return $fallback;
+        }
+        $reference = ($draft['headline'] ?? '') . "\n" . ($draft['excerpt'] ?? '') . "\n" . ($draft['body'] ?? '');
+        $bad = array_merge(
+            \App\Support\HeadlineClaimCheck::unsupportedAbsolutes($meta, strip_tags($reference)),
+            \App\Support\ReportingCheck::metaProblems($meta, $reference),
+        );
+        if ($bad) {
+            Log::warning('Writer meta text replaced: ' . implode('; ', $bad) . ' (' . $meta . ')');
+
+            return $fallback;
+        }
+
+        return $meta;
+    }
+
     public static function maxFixPasses(): int
     {
         return max(0, min(6, (int) Setting::get('max_fix_passes', 2)));

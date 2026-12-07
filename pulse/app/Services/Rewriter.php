@@ -24,6 +24,22 @@ class Rewriter
     - Dates and times: write a weekday, date, month or year only when a source (or the research package)
       states it for that event. Never work out a weekday from a date or a date from a weekday, and never add
       a year to "in June" or "Nov. 25". If a source says "Wednesday", write "Wednesday", not a date.
+    - A weekday belongs to ONE event: the one the source attaches it to. "The cadet told The Post on Sunday"
+      dates the interview, not the report. Give a report's publication only as its date line shows it
+      ("published Dec. 7"), never as a weekday you work out.
+    - Old events newly reported: when the underlying incident happened months or years before the report, say
+      in the first two paragraphs when it happened and what is new now (the latest development, who reported it
+      and when). Never present an old incident as new.
+    - Laws: when you say what a law requires or punishes, keep every condition the source gives (knowingly,
+      intentionally, willfully, if convicted, above a threshold), in the headline, excerpt and meta text too.
+      Never write in our own voice that a person or institution broke, violated, contradicted, defied or acted
+      "despite" a law; say it only when a court, regulator, prosecutor or official finding said so, attributed.
+      An allegation, a charge, an internal finding and a conviction are different things: name which one it is.
+    - Non-responses: write that someone did not respond, declined to comment or did not explain something only
+      as the source says it, about the same questions. Never add a question they "did not clarify".
+    - Context that adds value: when the story turns on a law, rule or policy, explain in a short passage what it
+      requires, with its conditions, and what was actually found, using only what the sources and the research
+      package state. That context is what a reader cannot get from the headline alone.
     - Numbers and places: no figure, count, age, amount, distance or place that is not in a source. Do not
       round, total or convert figures.
     - Quotes: use quotation marks only for words that appear word for word in a source, from the speaker
