@@ -106,7 +106,17 @@ class ResearchAnalyst
 
         5. EDITORIAL. angle: the verified reason this deserves coverage today, leading with the latest
            development. reader_questions: what readers will want answered. needs_more_research = true when the
-           event, its date or the latest development cannot be established from the packets.
+           event, its date or the latest development cannot be established from the packets. A story reported by
+           only ONE outlet is not by itself a reason for needs_more_research: one credible outlet's own reporting may be
+           written up with attribution.
+           exclusive = true when the originating report (packet 1) presents itself as an exclusive or as that outlet's own
+           reporting (documents it obtained, its own interviews) that no other packet has.
+           sensitivity: "unconfirmed_allegation" when the story's central claim accuses a named person or organization of
+           a crime, misconduct or wrongdoing and that accusation rests on the outlet's own reporting, leaked documents or
+           unnamed people — NOT on charges, an arrest, a court filing or an official statement; "anonymous_sources" when
+           the central claim rests on unnamed sources; "private_person" when it reports the conduct of a private individual
+           (not a public official or public figure) beyond official records; otherwise "none". Charges, arrests, court
+           rulings and official statements reported as such are "none".
 
         6. DEVELOPING NEWS (fires, attacks, storms, evacuations, investigations, emergencies): reporting changes through the day.
            - timeline: every dated step with its own kind — event (the underlying incident), official_statement (when an
@@ -257,6 +267,8 @@ class ResearchAnalyst
             'angle' => $str,
             'reader_questions' => $strs,
             'needs_more_research' => ['type' => 'boolean'],
+            'exclusive' => ['type' => 'boolean'],
+            'sensitivity' => ['type' => 'string', 'enum' => \App\Support\SourcePolicy::SENSITIVITY],
         ], $model, 240, AiModels::researchEffort());
 
         if (! $data) {
@@ -313,7 +325,7 @@ class ResearchAnalyst
      *
      * @return array{keep:array<int,int>, hold:?string, reject:?string, breaking:bool, ongoing:bool}
      */
-    public static function assess(array $package): array
+    public static function assess(array $package, int $minKeep = 2): array
     {
         $keep = [];
         foreach ((array) ($package['packets'] ?? []) as $p) {
@@ -355,7 +367,8 @@ class ResearchAnalyst
             // what the prompt asks for; other gaps stay in missing_evidence, so the writer
             // leaves them out and the fact-check blocks them if stated. Human-interest: two
             // agreeing reports + a dated latest development are enough (no exact event date).
-            ! empty($package['needs_more_research']) && ! (($human || $event) && $latest && count($keep) >= 2) => 'Research could not establish the event, its date or the latest development: '
+            // $minKeep is 1 for a single-source story from an official or established outlet (SourcePolicy).
+            ! empty($package['needs_more_research']) && ! (($human || $event) && $latest && count($keep) >= max(1, $minKeep)) => 'Research could not establish the event, its date or the latest development: '
                 . implode('; ', array_slice((array) ($package['missing_evidence'] ?? []), 0, 3)),
             // Human-interest stories often give no exact date ("on a Monday"); a dated
             // latest development is enough for them. News must have an event date.

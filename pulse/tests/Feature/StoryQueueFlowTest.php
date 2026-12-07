@@ -63,8 +63,11 @@ class StoryQueueFlowTest extends TestCase
         $this->assertNotNull($post->web_researched_at);
         $this->assertNull(StoryPipeline::storyInProgress(), 'the next story can be picked up');
 
-        // It is retried by posts:synthesize after 30 minutes (at most 3 times).
+        // The AI does not re-run it blindly after 30 minutes; only when a free re-check
+        // (posts:reverify, a web search) finds a new source (7 Dec).
         Carbon::setTestNow(now()->addMinutes(31));
+        $this->assertFalse(\App\Services\StorySynthesizer::retryDue($post->fresh(), 30));
+        \App\Support\SourcePolicy::saveRecheckState($post, ['checks' => 1, 'found_at' => now()->toIso8601String(), 'found' => ['cbsnews.com']]);
         $this->assertTrue(\App\Services\StorySynthesizer::retryDue($post->fresh(), 30));
     }
 

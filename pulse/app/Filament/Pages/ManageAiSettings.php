@@ -81,6 +81,9 @@ class ManageAiSettings extends Page implements HasForms
         'category_reserve_release' => '20:00',
         'opinion_daily_count' => '1',
         'min_sources_to_publish' => '3',
+        // Evidence-based source rules (App\Support\SourcePolicy).
+        'single_source_enabled' => true,
+        'reverify_minutes' => '10,30,60',
         'max_sources_per_post' => '4',
         'draft_expire_hours' => '6',
         'web_research_enabled' => true,
@@ -116,6 +119,7 @@ class ManageAiSettings extends Page implements HasForms
         'show_key_takeaways', 'show_our_take', 'show_sources_section',
         'research_require_event_date', 'research_require_source_identity', 'research_check_latest_development',
         'research_verify_event_identity', 'block_misleading_breaking', 'research_recheck_developing', 'research_top_candidates_only',
+        'single_source_enabled',
     ];
 
     public function mount(): void
@@ -251,6 +255,16 @@ class ManageAiSettings extends Page implements HasForms
                         ->numeric()->minValue(1)->maxValue(10)->step(1)
                         ->placeholder('3')
                         ->helperText('A story may not publish until it has at least this many distinct sources (gathered by open-web research). 3 is recommended. 1 = allow single-source (not recommended for AdSense).'),
+                    Toggle::make('single_source_enabled')
+                        ->label('Allow single-source stories from official and established outlets')
+                        ->helperText('One official source (government, courts, police) or one established outlet (AP, Reuters, Fox News, NY Post, CBS…) is enough; '
+                            . 'the article attributes every claim to it and is still fact-checked. Unconfirmed accusations, anonymous sources and '
+                            . 'private people go to manual review instead. Other sources still need the minimum above.'),
+                    TextInput::make('reverify_minutes')
+                        ->label('Free source re-checks (minutes)')
+                        ->placeholder('10,30,60')
+                        ->regex('/^\s*\d+(\s*,\s*\d+)*\s*$/')
+                        ->helperText('A story held for another source is re-checked with a web search (no AI) after each of these waits. A new source sends it back to the AI; after the last check it is skipped.'),
                     TextInput::make('max_sources_per_post')
                         ->label('Maximum sources to gather')
                         ->numeric()->minValue(1)->maxValue(12)->step(1)

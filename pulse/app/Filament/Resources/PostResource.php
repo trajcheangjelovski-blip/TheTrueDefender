@@ -223,6 +223,63 @@ class PostResource extends Resource
         ]);
     }
 
+    /** An editor's decision on a story, recorded in the audit log (App\Support\EditorialDesk). */
+    private static function editorialAction(string $action, string $label, string $icon, string $color, string $help): Tables\Actions\Action
+    {
+        return Tables\Actions\Action::make("editorial_{$action}")
+            ->label($label)->icon($icon)->color($color)
+            ->requiresConfirmation()
+            ->modalDescription($help . ' The decision is recorded in the audit log.')
+            ->form([Forms\Components\Textarea::make('note')->label('Note (optional, saved in the audit log)')->rows(2)->maxLength(500)])
+            ->action(function (Post $record, array $data) use ($action, $label) {
+                \App\Support\EditorialDesk::apply($record, $action, auth()->id(), $data['note'] ?? null);
+                Notification::make()->title("{$label}: " . Str::limit($record->title, 60))->success()->send();
+            });
+    }
+
+    /** The story's verification status in one label (App\Support\SourcePolicy). */
+    public static function verificationLabel(Post $r): string
+    {
+        $v = (array) ($r->research_package['verification'] ?? []);
+        $label = match (true) {
+            $r->review_status === 'manual_review' => 'Manual Review Required',
+            $r->review_status === 'needs_research' => 'Awaiting Verification',
+            $r->review_status === 'rejected' => $v['label'] ?? 'Rejected',
+            filled($v['label'] ?? null) => $v['label'],
+            $r->status === 'published' || $r->review_status === 'ready' => 'Verified',
+            $r->status === 'draft' && filled($r->queued_at) => 'Queued for writing',
+            default => '—',
+        };
+
+        return $label . ($r->is_breaking && $r->review_status !== 'rejected' ? ' · Breaking' : '');
+    }
+
+    /** Why the system decided what it did, for the Verification column's tooltip. */
+    public static function verificationDetails(Post $r): string
+    {
+        $p = (array) ($r->research_package ?? []);
+        $v = (array) ($p['verification'] ?? []);
+        $tier = \App\Support\SourcePolicy::tier($r->source_url);
+        $lines = [
+            'Original source: ' . (\App\Support\SourcePolicy::host($r->source_url) ?: '—') . ' (' . \App\Support\SourcePolicy::tierLabel($tier) . ')',
+            'Independent sources: ' . ($v['independent'] ?? \App\Support\PublishGate::distinctSourceCount($r)),
+            'Originally published: ' . ($r->source_published_at?->copy()->setTimezone('America/New_York')->format('M j, g:i A') ?? '—') . ' ET',
+            'Event date: ' . (($p['event']['event_date'] ?? '') ?: '—'),
+            'Reason: ' . (($v['reason'] ?? null) ?: ($p['hold_reason'] ?? '—')),
+        ];
+        if (in_array($r->review_status, ['needs_research', 'manual_review'], true)) {
+            $state = \App\Support\SourcePolicy::recheckState($r);
+            $next = \App\Support\SourcePolicy::nextCheckAt($r);
+            $lines[] = 'Free source checks: ' . (int) ($state['checks'] ?? 0) . '/' . count(\App\Support\SourcePolicy::recheckMinutes())
+                . ($next ? ' · next ' . $next->copy()->setTimezone('America/New_York')->format('g:i A') . ' ET' : ' · done');
+        }
+        if ($last = \App\Models\EditorialOverride::where('post_id', $r->id)->latest('id')->first()) {
+            $lines[] = 'Last editor action: ' . $last->action . ' (' . $last->created_at->format('M j, g:i A') . ')';
+        }
+
+        return implode("\n", $lines);
+    }
+
     /** One-paragraph summary of the stored research package (internal). */
     public static function researchSummary(?Post $post): string
     {
@@ -429,6 +486,18 @@ class PostResource extends Resource
                 Tables\Columns\TextColumn::make('status')
                     ->badge()
                     ->color(fn (string $state) => $state === 'published' ? 'success' : 'gray'),
+                Tables\Columns\TextColumn::make('verification')
+                    ->label('Verification')
+                    ->state(fn (Post $r) => self::verificationLabel($r))
+                    ->badge()
+                    ->color(fn (Post $r) => match (true) {
+                        $r->review_status === 'manual_review' => 'warning',
+                        $r->review_status === 'rejected' => 'danger',
+                        $r->review_status === 'needs_research' => 'gray',
+                        default => 'success',
+                    })
+                    ->tooltip(fn (Post $r) => self::verificationDetails($r))
+                    ->toggleable(),
                 Tables\Columns\TextColumn::make('views')->numeric()->sortable(),
                 Tables\Columns\TextColumn::make('impressions')
                     ->label('Shown')->numeric()->sortable()
@@ -456,6 +525,12 @@ class PostResource extends Resource
                 Tables\Filters\TernaryFilter::make('is_featured')->label('Top story'),
                 Tables\Filters\TernaryFilter::make('is_breaking')->label('Breaking'),
                 Tables\Filters\TernaryFilter::make('is_trending')->label('Trending'),
+                Tables\Filters\Filter::make('manual_review')
+                    ->label('Manual review required')
+                    ->query(fn ($query) => $query->where('status', 'draft')->where('review_status', 'manual_review')),
+                Tables\Filters\Filter::make('held')
+                    ->label('Held: awaiting a source')
+                    ->query(fn ($query) => $query->where('status', 'draft')->where('review_status', 'needs_research')),
                 Tables\Filters\Filter::make('seo_poor')
                     ->label('Poor SEO (<50)')
                     ->query(fn ($query) => $query->where('seo_score', '<', 50)),
@@ -481,6 +556,14 @@ class PostResource extends Resource
                     ))
                     ->modalSubmitActionLabel('Send now')
                     ->action(fn (Post $record) => self::pushToPhones($record)),
+                Tables\Actions\ActionGroup::make([
+                    self::editorialAction('approve', 'Approve (write it)', 'heroicon-o-check-circle', 'success',
+                        'The AI writes this story even from one source or with a sensitive claim, with attribution, and the fact-check still runs before it can publish.'),
+                    self::editorialAction('reject', 'Reject', 'heroicon-o-x-circle', 'danger', 'The story leaves the queue for good.'),
+                    self::editorialAction('retry', 'Retry now', 'heroicon-o-arrow-path', 'gray', 'The AI researches and writes this story again on its next run.'),
+                    self::editorialAction('prioritize', 'Prioritize', 'heroicon-o-arrow-up-circle', 'warning', 'The story gets the viral score, so it is written next.'),
+                ])->label('Editorial')->icon('heroicon-o-scale')->button()
+                    ->visible(fn (Post $r) => $r->status === 'draft' && filled($r->source_url)),
                 Tables\Actions\EditAction::make(),
             ])
             ->bulkActions([

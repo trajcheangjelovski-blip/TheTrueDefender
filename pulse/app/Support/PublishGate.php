@@ -60,8 +60,10 @@ class PublishGate
             $fails['thin'] = "Body is {$words} words; needs at least {$minWords}.";
         }
 
+        // A single-source story the source policy approved (official record, an established
+        // outlet's attributed report, or an editor's approval) needs only that one source.
         $sources = self::distinctSourceCount($post);
-        if ($sources < $minSources) {
+        if ($sources < $minSources && ! ($sources >= 1 && SourcePolicy::approved($post))) {
             $fails['single-source'] = "Only {$sources} distinct source(s); needs at least {$minSources}.";
         }
 

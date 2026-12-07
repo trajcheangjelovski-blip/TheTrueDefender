@@ -46,16 +46,20 @@ class EditorialPipeline
     public function processDraft(Post $post, int $minSources): ?string
     {
         $sources = $this->gatherSources($post, max(0, (int) Setting::get('max_sources_per_post', 4)));
-        // Too little coverage yet: hold as needs_research, so posts:synthesize retries it every 30
-        // minutes (at most 3 times) while the next story is picked up. Left unmarked it counted as
-        // "the story in progress" and stopped all new stories for 3 hours (6 Dec).
-        if (count($sources) < $minSources) {
-            return $this->holdForResearch($post, new AiClient(maxCalls: 0), WebResearcher::$requests, 'only ' . count($sources) . " usable source(s) (need {$minSources})");
+        // One source is enough when the story's own report is official or from an established
+        // outlet (SourcePolicy, 7 Dec): it is then written with attribution. Others need $minSources.
+        $required = \App\Support\SourcePolicy::requiredSources($post, $minSources);
+        $editorApproved = ($post->research_package['verification']['decision'] ?? null) === 'approved_manual';
+        // Too little coverage yet: hold as needs_research; posts:reverify checks for new coverage
+        // with a free web search (no AI) a few times, and only a new source sends it back to the AI.
+        // Left unmarked it counted as "the story in progress" and stopped all new stories (6 Dec).
+        if (count($sources) < $required) {
+            return $this->holdForResearch($post, new AiClient(maxCalls: 0), WebResearcher::$requests, 'only ' . count($sources) . " usable source(s) (need {$required})");
         }
 
         // Not enough credible evidence: say so now, before any paid writing call.
         $assessment = SourcePacket::assess($sources);
-        if (! $assessment['sufficient']) {
+        if (! $assessment['sufficient'] && $required >= 2) {
             return $this->holdForResearch($post, new AiClient(maxCalls: 0), WebResearcher::$requests, 'needs reporting: ' . implode(' ', $assessment['reasons']));
         }
 
@@ -68,7 +72,7 @@ class EditorialPipeline
         if (! $package) {
             return $this->holdForResearch($post, $ai, $braveBefore, 'research stage failed: ' . $why);
         }
-        $check = ResearchAnalyst::assess($package);
+        $check = ResearchAnalyst::assess($package, $required);
         $package['assessment'] = $check;
 
         // Only sources about THIS event go any further.
@@ -92,12 +96,21 @@ class EditorialPipeline
         if ($duplicate = $this->sameEventAlreadyCovered($post, $package)) {
             return $this->holdForResearch($post, $ai, $braveBefore, $duplicate, 'rejected');
         }
-        if (count($sources) < $minSources || ! SourcePacket::assess($sources)['sufficient']) {
+        // Copies and syndication of one report count once (SourceRelations); then the source policy decides.
+        $independent = SourcePacket::assess($sources)['sufficient'] ? max(2, \App\Support\SourceRelations::independentCount($sources)) : min(1, count($sources));
+        $verification = \App\Support\SourcePolicy::decide($post, $package, $independent, $minSources, $editorApproved);
+        $package['verification'] = $verification;
+        $post->forceFill(['research_package' => $package]);
+        if ($verification['decision'] === 'manual_review') {
+            return $this->holdForResearch($post, $ai, $braveBefore, $verification['reason'], 'manual_review');
+        }
+        if (! in_array($verification['decision'], ['verified', 'approved_official', 'approved_exclusive', 'approved_single', 'approved_manual'], true)) {
             return $this->holdForResearch($post, $ai, $braveBefore, 'after removing sources about other incidents, too few independent sources remain');
         }
 
         // ── WRITING (gpt-5.4-mini) from the verified package ──
         $brief = ['title' => $post->title, 'category' => $post->category?->name ?? 'News', 'sources' => $sources, 'allow_needs_reporting' => true, 'research' => $package,
+            'single_source' => $verification['decision'] === 'verified' ? null : $verification,
             // The publication floor, to be met from the verified research (Story of Hope = human-interest floor).
             'min_words' => PublishGate::minWords($post->category?->slug === 'story-of-hope' ? 'human_interest' : null, (bool) $post->is_breaking)];
         $draft = $this->rewriter->writeArticle($ai, 'new', $brief);

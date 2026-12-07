@@ -305,7 +305,9 @@ class WebResearcher
         arsort($names);
         $top = array_slice(array_keys($names), 0, 3);
         if ($top) {
-            $queries[] = implode(' ', $top) . ' statement OR interview OR transcript OR official';
+            // Plain words only: the self-hosted SearXNG takes "OR" literally, so "statement OR interview OR
+            // transcript OR official" returned IRS and university transcript pages (7 Dec).
+            $queries[] = implode(' ', $top);
         }
 
         // 3. The quantity the story turns on: the sentence with the largest figure and a unit.
@@ -321,6 +323,23 @@ class WebResearcher
         }
 
         return array_values(array_unique(array_filter($queries, fn ($q) => mb_strlen($q) >= 12 && mb_strtolower($q) !== mb_strtolower($title))));
+    }
+
+    /**
+     * One LIVE search (never cached): used by the free re-checks of held stories
+     * (App\Support\SourcePolicy::newCoverage), which must see new coverage at once.
+     *
+     * @return array<int,array{title:string,url:string,profile:?string}>
+     */
+    public function liveSearch(string $query, int $count = 15): array
+    {
+        $key = (string) Setting::get('web_search_key', config('services.web_search.key'));
+        $provider = Str::lower((string) Setting::get('web_search_provider', config('services.web_search.provider', 'brave')));
+        if (blank($query) || (blank($key) && $this->searxngUrl() === null)) {
+            return [];
+        }
+
+        return $this->querySearch($provider, $key, $query, $count);
     }
 
     /**
@@ -467,6 +486,10 @@ class WebResearcher
 
     private function blocked(string $host): bool
     {
+        // Aggregators, scraper and syndication sites repeat other outlets' reporting: never a source.
+        if (\App\Support\SourcePolicy::isCopySite($host)) {
+            return true;
+        }
         foreach (self::BLOCK as $b) {
             if ($host === $b || Str::endsWith($host, '.' . $b)) {
                 return true;

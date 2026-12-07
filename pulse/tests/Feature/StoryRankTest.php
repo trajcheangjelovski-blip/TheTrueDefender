@@ -233,8 +233,14 @@ class StoryRankTest extends TestCase
     public function test_needs_research_drafts_are_retried_at_most_three_times(): void
     {
         $post = $this->draft('world', 81, 'retry', ['review_status' => 'needs_research', 'web_researched_at' => now()->subMinutes(25)]);
+        // No blind AI retries (7 Dec): only after a free re-check found a new source, or an AI failure.
+        $this->assertFalse(\App\Services\StorySynthesizer::retryDue($post, 20));
+        \App\Support\SourcePolicy::saveRecheckState($post, ['checks' => 1, 'found_at' => now()->toIso8601String(), 'found' => ['cbsnews.com']]);
         $this->assertTrue(\App\Services\StorySynthesizer::retryDue($post, 20));
-        $this->assertFalse(\App\Services\StorySynthesizer::retryDue($post, 30));     // regular queue waits 30 min
+        $crashed = $this->draft('world', 81, 'crash', ['review_status' => 'needs_research', 'web_researched_at' => now()->subMinutes(25)]);
+        \Illuminate\Support\Facades\Cache::put("story-crash:{$crashed->id}", 2, now()->addDay());
+        $this->assertTrue(\App\Services\StorySynthesizer::retryDue($crashed, 20));
+        $this->assertFalse(\App\Services\StorySynthesizer::retryDue($crashed, 30));     // an AI failure waits 30 min
         for ($i = 0; $i < 3; $i++) {
             \App\Services\StorySynthesizer::noteRetry($post);
         }

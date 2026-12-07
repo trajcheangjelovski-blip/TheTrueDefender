@@ -271,7 +271,8 @@ class QualityUpgradeTest extends TestCase
         $text = 'Rubio said "We have seen strikes on energy vessels in the Black Sea and there have been complaints from American companies." Marco Rubio spoke in Uzbekistan. Trump said the U.S. would import 100,000 gallons of diesel fuel.';
         $q = WebResearcher::focusedQueries('Rubio says Ukraine hit ships', $text);
         $this->assertStringContainsString('We have seen strikes on energy vessels', $q[0]);
-        $this->assertTrue((bool) collect($q)->first(fn ($x) => str_contains($x, 'Rubio') && str_contains($x, 'statement')), 'a people/place query');
+        // Plain words, no "OR": the self-hosted SearXNG took "statement OR interview OR transcript" literally (7 Dec).
+        $this->assertTrue((bool) collect($q)->first(fn ($x) => str_contains($x, 'Rubio') && ! str_contains($x, ' OR ')), 'a people/place query');
         $this->assertTrue((bool) collect($q)->first(fn ($x) => str_contains($x, '100,000 gallons')), 'a query around the headline number');
     }
 

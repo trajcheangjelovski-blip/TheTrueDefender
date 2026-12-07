@@ -116,13 +116,12 @@ class PostsSynthesize extends Command
         $dry = (bool) $this->option('dry');
         $minSources = (int) Setting::get('min_sources_to_publish', 3);
 
-        // Not yet researched — or sent back by the fact-check as "needs research"
-        // 30+ minutes ago, so other outlets may now have it (max 3 retries).
+        // Not yet researched — or held as "needs research" and due again (StorySynthesizer::retryDue:
+        // a free re-check found a new source, or the AI failed last time; max 3 retries).
         $posts = Post::where('status', 'draft')
             ->whereNotNull('queued_at')
             ->whereNotNull('source_url')
-            ->where(fn ($q) => $q->whereNull('web_researched_at')->orWhere(fn ($q) => $q
-                ->where('review_status', 'needs_research')->where('web_researched_at', '<=', now()->subMinutes(30))))
+            ->where(fn ($q) => $q->whereNull('web_researched_at')->orWhere('review_status', 'needs_research'))
             ->orderByDesc('editorial_score')
             ->orderByDesc('queued_at')
             ->limit(200)

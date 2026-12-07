@@ -36,6 +36,11 @@ Schedule::command('posts:promote-queued --per-run=1')->everyTenMinutes()->withou
 // it publishes and finishes the post itself, and waits up to 4 min for the one-story lock.
 Schedule::command('posts:synthesize --limit=1')->cron('1-59/2 * * * *')->withoutOverlapping(240)->runInBackground();
 
+// Free re-checks of stories held for another source (App\Support\SourcePolicy): one web search
+// each, no AI, at the reverify_minutes waits (default 10, 30, 60). A new source sends the story
+// back to the AI; after the last check a held story is skipped. Even minutes, between synthesize runs.
+Schedule::command('posts:reverify')->cron('*/2 * * * *')->withoutOverlapping(10)->runInBackground();
+
 // Freshness updates: for recently PUBLISHED posts, fold in any later coverage.
 // No-op until a web-search key is configured, so it is safe to schedule now.
 // If it starts in the same minute as posts:synthesize, the writer waits for the lock (up to 4 min).

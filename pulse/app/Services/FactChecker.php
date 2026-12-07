@@ -76,6 +76,8 @@ class FactChecker
               . "(fix: lead with the latest development). The package only identifies the event — verify every fact "
               . "against the SOURCE EXCERPTS.\n"
             : '';
+        // One source (SourcePolicy): allowed, but every claim must be attributed to it.
+        $identityLine .= \App\Support\SourcePolicy::checkerNote($research);
 
         $system = <<<SYS
         You are an independent fact-checker for an American news publication. You did NOT write the

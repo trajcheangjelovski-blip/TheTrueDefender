@@ -449,6 +449,8 @@ class Rewriter
                 . 'YYYY-MM-DD for precision; in the article write them in AP style ("Oct. 13"), never "2026-10-13". Write a weekday only where the '
                 . 'package or a source names that weekday for the event; never work one out from a date.';
         }
+        // One source (SourcePolicy): attribute everything to it, never imply other outlets confirmed it.
+        $user .= \App\Support\SourcePolicy::writerNote($brief['single_source'] ?? null);
         // Research-backed length: the publication floor, met with VERIFIED material
         // (confirmed facts, quotes, chronology, dated background from the research),
         // never padding. If the evidence can't support it, say so instead.
