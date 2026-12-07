@@ -57,6 +57,10 @@
     $seoDesc = $pageSeo?->meta_description
         ?: (trim(View::yieldContent('meta_description'))
             ?: 'TheTrueDefender — Independent news covering Politics, US News, World, Story of Hope and Opinion.');
+    // yieldContent() returns a section already escaped by @section('title', …); {{ }} below escapes again,
+    // which showed "Won&amp;#039;t" in the browser tab and search results. Decode once, escape once.
+    $seoTitle = html_entity_decode($seoTitle, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $seoDesc = html_entity_decode($seoDesc, ENT_QUOTES | ENT_HTML5, 'UTF-8');
   @endphp
   <title>{{ $seoTitle }}</title>
   <meta name="description" content="{{ $seoDesc }}" />
