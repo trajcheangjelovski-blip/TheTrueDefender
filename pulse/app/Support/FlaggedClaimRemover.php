@@ -122,7 +122,7 @@ class FlaggedClaimRemover
         $hits = array_fill_keys(array_keys($claims), 0);
         preg_match_all('#<p\b[^>]*>(.*?)</p>#is', $body, $paras);
         foreach ($paras[1] as $inner) {
-            foreach (preg_split(self::SPLITTER, $inner) as $sentence) {
+            foreach (self::split($inner) as $sentence) {
                 $text = self::norm(strip_tags($sentence));
                 foreach ($claims as $k => $c) {
                     if (self::hits($text, $c)) {
@@ -141,7 +141,7 @@ class FlaggedClaimRemover
         $removed = [];
         $out = preg_replace_callback('#<p\b([^>]*)>(.*?)</p>#is', function ($m) use ($claims, &$removed) {
             $keep = [];
-            foreach (preg_split(self::SPLITTER, $m[2]) as $s) {
+            foreach (self::split($m[2]) as $s) {
                 $text = self::norm(strip_tags($s));
                 $hit = false;
                 foreach ($claims as $c) {
@@ -163,9 +163,84 @@ class FlaggedClaimRemover
         return [trim(preg_replace("/\n{3,}/", "\n\n", (string) $out)), $removed];
     }
 
+    /**
+     * Sentences of one paragraph. 7 Dec (#63, #29): splitting after "U.S." removed "House in 1980 …" and left "He won a
+     * seat in the U.S."; splitting inside a quotation removed its second half and left an unclosed quote. A piece that
+     * ends with an abbreviation or an initial, or that leaves a quotation open, is joined with the next one.
+     *
+     * @return array<int,string>
+     */
+    private static function split(string $html): array
+    {
+        $out = [];
+        $buffer = '';
+        foreach (preg_split(self::SPLITTER, $html) as $piece) {
+            $buffer = $buffer === '' ? $piece : $buffer . ' ' . $piece;
+            $plain = strip_tags($buffer);
+            $abbrev = (bool) preg_match('/(?:\b(?:[A-Z]\.){1,3}|\b(?:Mr|Mrs|Ms|Dr|Gov|Sen|Rep|Gen|Lt|Col|Sgt|Capt|Adm|Maj|Cmdr|Gov|Atty|Supt|Rev|Prof|St|Mt|Jr|Sr|No|Inc|Corp|Co|Ltd|Jan|Feb|Mar|Apr|Aug|Sept|Sep|Oct|Nov|Dec|vs|approx|est|Ave|Blvd|Dept|Univ)\.)$/u', rtrim($plain));
+            if ($abbrev || self::quoteOpen($plain)) {
+                continue;
+            }
+            $out[] = $buffer;
+            $buffer = '';
+        }
+        if ($buffer !== '') {
+            $out[] = $buffer;
+        }
+
+        return $out;
+    }
+
+    /** Does the text leave a quotation open (an odd number of straight quotes, or more opening than closing curly ones)? */
+    private static function quoteOpen(string $text): bool
+    {
+        $text = html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
+        return substr_count($text, '"') % 2 === 1 || mb_substr_count($text, "\u{201C}") > mb_substr_count($text, "\u{201D}");
+    }
+
+    /**
+     * Sentences that start with a personal pronoun, each with the sentence before it (across paragraphs). A removal that
+     * changes what comes before "She noted…" leaves the pronoun without its person (#29: "She noted the history of
+     * Ahmed al-Sharaa" after the sentence introducing Sarah Adams was removed).
+     *
+     * @return array<string,string> pronoun sentence => previous sentence
+     */
+    private static function pronounContexts(string $body): array
+    {
+        preg_match_all('#<p\b[^>]*>(.*?)</p>#is', $body, $paras);
+        $out = [];
+        $prev = '';
+        foreach ($paras[1] as $inner) {
+            foreach (self::split($inner) as $sentence) {
+                $text = trim(strip_tags($sentence));
+                if (preg_match('/^["\x{201C}]?(He|She|They|His|Her|Their|Him|Them)\b/u', $text)) {
+                    $out[$text] = $prev;
+                }
+                $prev = $text;
+            }
+        }
+
+        return $out;
+    }
+
     /** The trimmed article must pass the deterministic checks on its own. */
     private static function stillClean(string $out, array $sources, ?array $research, string $before = ''): bool
     {
+        if ($before !== '') {
+            $was = self::pronounContexts($before);
+            foreach (self::pronounContexts($out) as $sentence => $prev) {
+                if (($was[$sentence] ?? $prev) !== $prev) {
+                    return false;   // "She said…" now follows a different sentence: its person may be gone
+                }
+            }
+            preg_match_all('#<p\b[^>]*>(.*?)</p>#is', $out, $paras);
+            preg_match_all('#<p\b[^>]*>(.*?)</p>#is', $before, $old);
+            $open = fn (array $ps) => count(array_filter($ps, fn ($p) => self::quoteOpen(strip_tags($p))));
+            if ($open($paras[1]) > $open($old[1])) {
+                return false;   // a quotation lost its closing half
+            }
+        }
         // #95 (7 Dec): removing "Steve Fulop, CEO of the Partnership for New York City, said…" left a bare "Fulop said".
         if (count(EditorialStandards::personIntroProblems($out, $research)) > count(EditorialStandards::personIntroProblems($before, $research))) {
             return false;
