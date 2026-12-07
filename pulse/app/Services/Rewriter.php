@@ -600,20 +600,18 @@ class Rewriter
             ->map(fn ($c) => '  - ' . $c['slug'] . ' (' . $c['name'] . '): ' . ($catHints[$c['slug']] ?? $c['name']))
             ->implode("\n");
 
-        // With the full article we can write a substantial, original story with
-        // added value; with only the RSS snippet we stay short (and the pipeline
-        // holds those as drafts so thin pieces never publish).
-        $lengthRule = filled($fullText)
-            ? 'Body: a complete original news article with length and structure suited to this story (policy section 6). '
-              . 'Use short <p> paragraphs, optional story-specific <h2> headings, and a factual lead that adds to '
-              . 'the headline. Develop only background and context established by the supplied reporting. '
-              . 'Do not pad a thin source or force a fixed paragraph count, heading count or conclusion. '
-              . 'End with a meaningful verified detail or development when the reporting is complete.'
-            : 'Body: 2-3 short paragraphs, ~120-220 words total, wrapped in <p></p> HTML tags.';
+        // 7 Dec: only a SHORT first draft. Every queued story is researched and written in full by the editorial
+        // writer (EditorialPipeline), which replaces this body, headline, excerpt and meta; the full-length
+        // ingest article (and its follow-up "expand" call) cost ~2 minutes of GPU per story and was thrown away.
+        // This draft still names the story (headline, section, tags, flags, SEO, FAQs) and is the fallback
+        // text if the source page disappears before research.
+        $lengthRule = 'Body: a SHORT factual first draft — 2-4 short <p> paragraphs, about 120-200 words in total, '
+            . 'covering only the key verified facts (who, what, when, where). No <h2> headings. The full article '
+            . 'is written later from wider research, so never pad it.';
 
         // Optional sections follow the site switches (App\Support\ArticleSections),
         // so a switched-off section is never even requested from the model.
-        $withTakeaways = \App\Support\ArticleSections::takeawaysEnabled();
+        $withTakeaways = false;   // the editorial writer writes the takeaways for the final article
         $takeawaysRule = $withTakeaways
             ? 'Also return "takeaways": ZERO to four short bullet points, only when the story has distinct points worth '
               . 'summarizing — never pad to a fixed number. One sentence each, ≤22 words, no leading dashes, factual and '
@@ -667,8 +665,8 @@ class Rewriter
 
         {$takeawaysRule}
 
-        Also return "faqs": 3 to 4 genuine questions a reader would ask about THIS story,
-        each with a concise 1-3 sentence answer grounded ONLY in the article's facts.
+        Also return "faqs": 2 to 3 genuine questions a reader would ask about THIS story,
+        each with a concise 1-2 sentence answer grounded ONLY in the source's facts.
         Write real, useful questions (who/what/when/why/how/what next) — never filler like
         "What is this article about?". If a question can't be answered from the facts, omit it.
 
@@ -782,18 +780,7 @@ class Rewriter
             throw new \RuntimeException('AI returned unparseable output');
         }
 
-        // One-shot expand: if the rewrite still lands under the publish floor AND
-        // we have real source material to draw from, ask once to develop it to
-        // length (grounded in the source, never invented). This turns "just under
-        // 400w" near-misses into publishable articles instead of thin drafts.
         $body = trim($data['body'] ?? '');
-        $minWords = (int) Setting::get('min_publish_words', 400);
-        if (filled($fullText) && str_word_count(strip_tags($body)) < $minWords) {
-            $expanded = $this->expandBody($body, (string) $fullText, $key, $minWords);
-            if ($expanded && str_word_count(strip_tags($expanded)) > str_word_count(strip_tags($body))) {
-                $body = $expanded;
-            }
-        }
 
         return [
             'title' => Str::limit(trim($data['title']), 200, ''),
@@ -811,45 +798,6 @@ class Rewriter
             'meta_title' => Str::limit(trim((string) ($data['meta_title'] ?? '')), 60, ''),
             'meta_description' => Str::limit(trim((string) ($data['meta_description'] ?? '')), 170, ''),
         ];
-    }
-
-    /**
-     * One follow-up call to develop a too-short rewrite to length, using ONLY
-     * the source material + widely-known context (never inventing specifics).
-     * Returns the expanded HTML body, or null on failure.
-     */
-    private function expandBody(string $currentBody, string $fullText, string $key, int $minWords): ?string
-    {
-        \App\Support\AiEndpoint::timeLimit(120);
-        $system = \App\Support\EditorialPolicy::forPrompt() . "\n\n=== THIS TASK ===\n"
-            . "Develop the draft only where the supplied reporting contains useful facts or context that it omits. "
-            . "The publishing length guide is {$minWords} words, but do not pad or invent facts to reach it. "
-            . "Preserve accurate in-text attribution, qualifications and inline links. Vary paragraph and sentence "
-            . "length naturally. Do not force a concluding section or append a source list. Return only HTML.\n\n"
-            . self::STRICT_SPECIFICS;
-
-        try {
-            $response = Http::withToken(trim($key))
-                ->timeout(90)
-                ->retry(2, 1000, \App\Support\OpenAiRetry::when(), throw: false)
-                ->acceptJson()
-                ->post(\App\Support\AiEndpoint::url('chat/completions'), [
-                    'model' => Setting::get('openai_model', config('services.openai.model')),
-                    'messages' => [
-                        ['role' => 'system', 'content' => $system],
-                        ['role' => 'user', 'content' => "SOURCE MATERIAL:\n{$fullText}\n\nDRAFT TO EXPAND:\n{$currentBody}"],
-                    ],
-                ])
-                ->throw();
-
-            $text = trim((string) data_get($response->json(), 'choices.0.message.content', ''));
-
-            return $text !== '' ? $text : null;
-        } catch (\Throwable $e) {
-            Log::warning('Body expand failed: ' . $e->getMessage());
-
-            return null;
-        }
     }
 
     /**

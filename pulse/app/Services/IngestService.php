@@ -270,9 +270,10 @@ class IngestService
                 // and is what ranks the story for that section's slots. A failed call
                 // keeps the screen score (never a free pass).
                 if ($eligible) {
+                    // It reads the source article (the first draft is only a short summary since 7 Dec).
                     $final = $this->rewriter->score(
                         $rewritten['title'] ?? '',
-                        trim(($rewritten['excerpt'] ?? '') . "\n\n" . strip_tags($rewritten['body'] ?? '')),
+                        trim(($rewritten['excerpt'] ?? '') . "\n\n" . (filled($item['full_text'] ?? null) ? $item['full_text'] : strip_tags($rewritten['body'] ?? ''))),
                         $finalSection,
                     );
                     if (empty($final['failed'])) {
