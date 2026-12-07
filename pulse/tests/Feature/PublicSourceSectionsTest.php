@@ -347,7 +347,7 @@ class PublicSourceSectionsTest extends TestCase
         $this->assertSame('ready', $post->review_status);
         $this->assertSame('draft', $post->status);
         $this->assertCount(2, $post->sources);
-        $this->assertSame(['bridge reopened'], $post->sources[0]['supports']);
+        $this->assertSame([], $post->sources[0]['supports'] ?? []);   // the fact-check no longer lists per-source claims
         $this->assertGreaterThan(0, $post->fact_check['claims_checked']);
         $this->assertContains('fact_check', $calls);
         $this->assertFalse(PublicSourceSections::hasSection($post->body));

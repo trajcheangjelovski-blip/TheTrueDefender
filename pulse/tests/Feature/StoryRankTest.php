@@ -45,6 +45,7 @@ class StoryRankTest extends TestCase
         Setting::put('daily_publish_cap', '15');
         Setting::put('min_sources_to_publish', '1');
         Setting::put('min_publish_words', '100');
+        Setting::put('one_story_at_a_time', '0');
     }
 
     private function body(string $seed): string
@@ -103,7 +104,7 @@ class StoryRankTest extends TestCase
     /** Run one feed item through ingest; $scores are returned by successive score calls. */
     private function ingest(string $feedSection, array $scores, array $ai = [], ?string $sourceText = null): IngestedItem
     {
-        $sourceText ??= str_repeat('Crews reopened the route. ', 60);
+        $sourceText ??= str_repeat('Crews reopened the route. ', 70);   // 280 words: research needs 250+
         Setting::put('openai_key', 'test');
         $source = IngestSource::create(['name' => 'Feed', 'feed_url' => 'https://feed.test/x', 'category_id' => $this->cat[$feedSection]->id,
             'is_active' => true, 'auto_publish' => true, 'fetch_images' => false, 'ai_image' => false, 'max_items' => 5]);
@@ -213,12 +214,16 @@ class StoryRankTest extends TestCase
         $this->assertStringContainsString('Short first rewrite', $item->error);
     }
 
-    public function test_a_short_rewrite_of_a_thin_source_is_not_queued(): void
+    public function test_a_thin_source_is_skipped_before_the_ai_rewrite(): void
     {
+        // 7 Dec: a source under 250 words can never be queued, so it is skipped before the rewrite (was: rewritten,
+        // parked as a draft, then rewritten again up to 4 times by posts:fix-drafts).
         $item = $this->ingest('world', [['score' => 81, 'urgent' => false, 'reason' => 'Ok.']],
             ['body' => '<p>Officials reopened the route on Friday.</p>'], str_repeat('Short source. ', 50));   // 100 words
-        $this->assertNull(Post::findOrFail($item->post_id)->queued_at);
-        $this->assertStringContainsString('Not queued: first rewrite', $item->error);   // never dropped silently
+        $this->assertNull($item->post_id);
+        $this->assertSame('skipped', $item->status);
+        $this->assertStringContainsString('Source too short to research (100 words', $item->error);   // never dropped silently
+        Http::assertNotSent(fn ($request) => ($request['response_format']['json_schema']['name'] ?? null) !== 'editorial_score');
     }
 
     public function test_a_short_rewrite_of_a_modest_real_source_is_queued_for_research(): void

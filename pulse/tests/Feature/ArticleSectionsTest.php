@@ -43,6 +43,7 @@ class ArticleSectionsTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        \App\Models\Setting::put('one_story_at_a_time', '0');
         // Midday New York: inside the publishing window, so a high-scoring regular
         // story publishes on the normal path (no breaking fast lane involved).
         \Illuminate\Support\Carbon::setTestNow(now('America/New_York')->setTime(12, 0)->utc());

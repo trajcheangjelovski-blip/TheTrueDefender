@@ -2,11 +2,10 @@
 
 namespace App\Console\Commands;
 
+use App\Models\IngestedItem;
 use App\Models\Post;
 use App\Services\ArticleFetcher;
-use App\Services\ImageService;
-use App\Services\Rewriter;
-use App\Services\SeoBooster;
+use App\Services\IngestService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -14,13 +13,12 @@ use Illuminate\Support\Str;
 class PostsFixDrafts extends Command
 {
     protected $signature = 'posts:fix-drafts
-        {--reprocess-hours=24 : Reprocess drafts newer than this many hours}
+        {--reprocess-hours=24 : Retry drafts newer than this many hours}
         {--delete-hours=0 : Delete drafts older than this many hours (0 = never delete)}
         {--max-attempts=4 : Skip drafts already retried this many times}
-        {--min-words=400 : Word floor for publishing}
         {--dry : Show what would happen, change nothing}';
 
-    protected $description = 'Reprocess recent ingest drafts (re-fetch + rewrite) and publish the substantial ones; optionally delete stale un-fixable drafts. Runs every 5 min as a fast retry after a failed publish.';
+    protected $description = 'Retry ingest drafts whose article page could not be read: re-read the page (no AI) and re-queue the story once it is readable; optionally delete stale drafts. Runs every 5 min.';
 
     /** One story at a time: runs only when no other story step is using the AI. */
     public function handle(): int
@@ -36,12 +34,11 @@ class PostsFixDrafts extends Command
         return $code;
     }
 
-    public function runStep(ArticleFetcher $articles, Rewriter $rewriter, ImageService $images, SeoBooster $booster): int
+    public function runStep(ArticleFetcher $articles): int
     {
         $reproCutoff = now()->subHours((float) $this->option('reprocess-hours'));
         $deleteHours = (float) $this->option('delete-hours');
         $maxAttempts = (int) $this->option('max-attempts');
-        $min = (int) $this->option('min-words');
         $dry = (bool) $this->option('dry');
 
         // Only touch AI-ingested drafts (have a source_url) — never hand-written ones,
@@ -62,17 +59,22 @@ class PostsFixDrafts extends Command
             }
         }
 
-        // ── 2. Reprocess recent drafts that haven't exhausted their retries ──
+        // ── 2. Retry drafts parked only because their article page could not be read ──
+        // Every other parked draft was left out ON PURPOSE (source too short, below its
+        // section's score bar, or held/rejected by the editorial pipeline): retrying those
+        // cannot change the decision, so they are not touched. No AI is used here: once the
+        // page reads, the story is re-queued and the editorial pipeline researches and
+        // writes it like every other story.
         $recent = (clone $base())
+            ->whereNull('review_status')
+            ->whereNull('web_researched_at')
+            ->whereIn('id', IngestedItem::select('post_id')->whereNotNull('post_id')->where('error', IngestService::UNREADABLE))
             ->where('created_at', '>=', $reproCutoff)
             ->where('fix_attempts', '<', $maxAttempts)
             ->get();
-        $this->info(($dry ? '[DRY] ' : '') . "Reprocessing {$recent->count()} recent draft(s)…");
+        $this->info(($dry ? '[DRY] ' : '') . "Retrying {$recent->count()} unreadable draft(s)…");
 
-        // Recovered drafts are re-queued (not published here), so they flow
-        // through posts:synthesize + posts:promote-queued under the shared daily
-        // cap and the multi-source PublishGate — no direct single-source publish.
-        $published = $stillThin = $failed = 0;
+        $queued = $stillUnreadable = $failed = 0;
 
         foreach ($recent as $post) {
             if ($dry) {
@@ -86,49 +88,17 @@ class PostsFixDrafts extends Command
 
             try {
                 $page = $articles->extract($post->source_url);
-                $full = $page['text'] ?? '';
-                if (blank($full) || str_word_count($full) < 120) {
-                    $this->line("#{$post->id}  source still unavailable — left as draft (attempt {$post->fix_attempts})");
-                    $stillThin++;
+                $words = str_word_count((string) ($page['text'] ?? ''));
+                if ($words < IngestService::MIN_SOURCE_WORDS) {
+                    $this->line("#{$post->id}  source still unreadable or too short ({$words}w) — left as draft (attempt {$post->fix_attempts})");
+                    $stillUnreadable++;
                     continue;
                 }
 
-                $rw = $rewriter->rewrite(
-                    ['title' => $post->title, 'summary' => (string) $post->excerpt, 'link' => $post->source_url, 'full_text' => $full],
-                    $post->category?->name ?? 'News',
-                    $post->source_name ?? 'source',
-                    [],
-                );
-
-                $newWords = str_word_count(strip_tags($rw['body'] ?? ''));
-                if ($newWords < $min) {
-                    $this->line("#{$post->id}  still thin ({$newWords}w) — left as draft");
-                    $stillThin++;
-                    continue;
-                }
-
-                // New model: a recovered draft is NOT published here (that would
-                // ship a single-source story and skip the daily cap). Instead we
-                // restore its body and RE-QUEUE it, so posts:synthesize enriches it
-                // to multiple sources and posts:promote-queued publishes it under
-                // the shared cap and the PublishGate — same path as every story.
-                $post->forceFill([
-                    'body' => $rw['body'],
-                    'excerpt' => $rw['excerpt'] ?: $post->excerpt,
-                    'social_text' => $rw['social_text'] ?: $post->social_text,
-                    'takeaways' => \App\Support\ArticleSections::takeaways($rw['takeaways'] ?? $post->takeaways) ?: null,
-                    'faqs' => ! empty($rw['faqs']) ? $rw['faqs'] : $post->faqs,
-                    'status' => 'draft',
-                    'queued_at' => $post->queued_at ?? now(),
-                    'web_researched_at' => null, // let synthesis gather sources
-                ])->saveQuietly();
-
-                if (! empty($rw['tags'])) {
-                    $post->syncTagsFromNames($rw['tags']);
-                }
-
-                $this->info("#{$post->id}  recovered → re-queued ({$newWords}w)  " . Str::limit($post->title, 50));
-                $published++;
+                $post->forceFill(['queued_at' => now(), 'web_researched_at' => null])->saveQuietly();
+                \App\Support\EditorialLog::write("posts:fix-drafts #{$post->id}: article page readable now ({$words} words) — re-queued for research.");
+                $this->info("#{$post->id}  readable now ({$words}w) → re-queued  " . Str::limit($post->title, 50));
+                $queued++;
             } catch (\Throwable $e) {
                 Log::warning("posts:fix-drafts failed #{$post->id}: " . $e->getMessage());
                 $this->warn("#{$post->id}  failed: " . $e->getMessage());
@@ -137,7 +107,7 @@ class PostsFixDrafts extends Command
         }
 
         $this->newLine();
-        $this->info(($dry ? '[DRY] ' : '') . "Deleted {$deleted} old · re-queued {$published} · left thin {$stillThin} · failed {$failed}.");
+        $this->info(($dry ? '[DRY] ' : '') . "Deleted {$deleted} old · re-queued {$queued} · still unreadable {$stillUnreadable} · failed {$failed}.");
 
         return self::SUCCESS;
     }

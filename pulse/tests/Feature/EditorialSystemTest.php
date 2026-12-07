@@ -242,8 +242,8 @@ class EditorialSystemTest extends TestCase
             $props = $request['response_format']['json_schema']['schema']['properties'] ?? [];
 
             return ($props['issues']['maxItems'] ?? null) === FactChecker::MAX_ISSUES
-                && isset($props['unverified']['maxItems'], $props['source_conflicts']['maxItems'], $props['source_support']['maxItems'])
-                && isset($props['source_support']['items']['properties']['claims']['maxItems'])
+                && isset($props['unverified']['maxItems'], $props['source_conflicts']['maxItems'])
+                && ! isset($props['source_support'])   // unused output, dropped to save GPU time
                 && str_contains($request['messages'][1]['content'], 'list each problem ONCE')
                 && str_contains($request['messages'][1]['content'], 'JUDGE ONLY AGAINST THE SOURCES')
                 && str_contains($request['messages'][1]['content'], 'Your own knowledge ends well before today');

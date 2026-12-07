@@ -40,6 +40,7 @@ class DailySlotsTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        \App\Models\Setting::put('one_story_at_a_time', '0');
         Queue::fake();
         Http::preventStrayRequests();
         $this->at(12);

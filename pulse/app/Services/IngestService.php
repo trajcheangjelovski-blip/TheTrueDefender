@@ -10,6 +10,12 @@ use Illuminate\Support\Str;
 
 class IngestService
 {
+    /** Research needs a source of at least this many words; shorter ones are skipped before the AI rewrite. */
+    public const MIN_SOURCE_WORDS = 250;
+
+    /** Why a draft was parked: its article page could not be read. posts:fix-drafts retries only these. */
+    public const UNREADABLE = 'Not queued: the full article could not be read (only the feed summary).';
+
     public function __construct(
         private FeedReader $reader,
         private Rewriter $rewriter,
@@ -191,8 +197,14 @@ class IngestService
                 // date, which outlets bump on edits and which made old stories look new.
                 $dates = array_filter([$item['published_at'] ?? null, $this->parseDate($page['published_at'] ?? null)]);
                 $sourcePublishedAt = $dates ? min($dates)->copy()->utc() : null;   // one timezone for every outlet
+                $sourceWords = str_word_count((string) ($item['full_text'] ?? ''));
                 $skip = match (true) {
                     ! $sourcePublishedAt => 'No publish date in the feed or on the article page — cannot verify freshness.',
+                    // A readable source this short can never be queued (research needs MIN_SOURCE_WORDS),
+                    // so it is skipped here, before the AI rewrite, instead of rewritten and parked as a draft. Breaking
+                    // stories keep the old path: a short first report can still be rewritten long enough to queue.
+                    $source->auto_publish && empty($screen['urgent']) && filled($item['full_text'] ?? null) && $sourceWords < self::MIN_SOURCE_WORDS
+                        => "Source too short to research ({$sourceWords} words, needs " . self::MIN_SOURCE_WORDS . '+); skipped before the AI rewrite.',
                     $sourcePublishedAt->lt($freshCutoff) => 'Stale: the source published it ' . $sourcePublishedAt->diffForHumans() . '.',
                     default => null,
                 };
@@ -231,8 +243,7 @@ class IngestService
                 // source (250+ words) it is queued: research gathers other outlets and the
                 // multi-source writer builds the full piece from all of them. Nothing thin
                 // goes live — the publish gate enforces the same floor.
-                $sourceWords = str_word_count((string) ($item['full_text'] ?? ''));
-                $expandable = $isThin && $sourceWords >= 250;
+                $expandable = $isThin && $sourceWords >= self::MIN_SOURCE_WORDS;
 
                 // AI chose the best-fit category by content; fall back to the
                 // feed's default category if the AI's slug isn't recognized.
@@ -288,8 +299,8 @@ class IngestService
                 if (! $eligible && blank($record->error)) {
                     $record->error = match (true) {
                         ! $source->auto_publish => 'Not queued: this feed is not set to auto-publish.',
-                        blank($item['full_text'] ?? null) => 'Not queued: the full article could not be read (only the feed summary).',
-                        default => "Not queued: first rewrite {$wordCount} words and the source has only {$sourceWords} words (needs 250+ to research).",
+                        blank($item['full_text'] ?? null) => self::UNREADABLE,
+                        default => "Not queued: first rewrite {$wordCount} words and the source has only {$sourceWords} words (needs " . self::MIN_SOURCE_WORDS . '+ to research).',
                     };
                 }
 

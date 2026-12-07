@@ -237,15 +237,8 @@ class FactChecker
             ]],
             'source_conflicts' => ['type' => 'array', 'maxItems' => 8, 'items' => ['type' => 'string']],
             'unverified' => ['type' => 'array', 'maxItems' => 10, 'items' => ['type' => 'string']],
-            'source_support' => ['type' => 'array', 'maxItems' => 8, 'items' => [
-                'type' => 'object',
-                'properties' => [
-                    'source' => ['type' => 'integer'],
-                    'claims' => ['type' => 'array', 'maxItems' => 15, 'items' => ['type' => 'string']],
-                ],
-                'required' => ['source', 'claims'],
-                'additionalProperties' => false,
-            ]],
+            // 7 Dec: no "source_support" list any more (which claims each source backs). Nothing read it, and it
+            // cost every fact-check call 100-450 output tokens on the local GPU (~42 ms each).
             'sensitive' => ['type' => 'boolean'],
             'summary' => ['type' => 'string'],
         ], $model, 240, \App\Support\AiModels::factCheckEffort());
@@ -312,17 +305,8 @@ class FactChecker
             default => 'ready',
         };
 
-        // Which claims each source supports — stored with the source record.
-        $support = [];
-        foreach ((array) ($data['source_support'] ?? []) as $row) {
-            $idx = (int) ($row['source'] ?? 0) - 1;
-            if (isset($sources[$idx]['url'])) {
-                $support[$sources[$idx]['url']] = array_values(array_slice((array) ($row['claims'] ?? []), 0, 8));
-            }
-        }
-
         return $this->result($verdict, $issues, $checked, (array) ($data['source_conflicts'] ?? []),
-            $unverified, $support, (bool) ($data['sensitive'] ?? false), (string) ($data['summary'] ?? ''));
+            $unverified, [], (bool) ($data['sensitive'] ?? false), (string) ($data['summary'] ?? ''));
     }
 
     /** Does a finding's own explanation conclude there is nothing wrong? */
