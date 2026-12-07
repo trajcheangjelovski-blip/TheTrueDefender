@@ -325,7 +325,7 @@ class ResearchAnalyst
      *
      * @return array{keep:array<int,int>, hold:?string, reject:?string, breaking:bool, ongoing:bool}
      */
-    public static function assess(array $package, int $minKeep = 2): array
+    public static function assess(array $package, int $minKeep = 2, bool $trusted = false): array
     {
         $keep = [];
         foreach ((array) ($package['packets'] ?? []) as $p) {
@@ -368,13 +368,16 @@ class ResearchAnalyst
             // leaves them out and the fact-check blocks them if stated. Human-interest: two
             // agreeing reports + a dated latest development are enough (no exact event date).
             // $minKeep is 1 for a single-source story from an official or established outlet (SourcePolicy).
-            ! empty($package['needs_more_research']) && ! (($human || $event) && $latest && count($keep) >= max(1, $minKeep)) => 'Research could not establish the event, its date or the latest development: '
+            // $trusted: the story's own report is official or from an established outlet (Fox News, NYT, CBS…;
+            // SourcePolicy, 7 Dec). Its report IS the story: gaps such as court papers or an exact date stay in
+            // missing_evidence, the writer leaves them out, and the story is not held waiting for them.
+            ! $trusted && ! empty($package['needs_more_research']) && ! (($human || $event) && $latest && count($keep) >= max(1, $minKeep)) => 'Research could not establish the event, its date or the latest development: '
                 . implode('; ', array_slice((array) ($package['missing_evidence'] ?? []), 0, 3)),
             // Human-interest stories often give no exact date ("on a Monday"); a dated
             // latest development is enough for them. News must have an event date.
-            self::on('research_require_event_date') && ! $event && ! ($human && $latest) => 'No source establishes when the event happened.',
+            self::on('research_require_event_date') && ! $trusted && ! $event && ! ($human && $latest) => 'No source establishes when the event happened.',
             in_array($news, ['new_event', 'new_development'], true) && self::on('research_check_latest_development')
-                && (! $recent || $recent->lt(now()->subDays($maxDevDays)->startOfDay())) => 'The latest verified development ('
+                && (! $recent ? ! $trusted : $recent->lt(now()->subDays($maxDevDays)->startOfDay())) => 'The latest verified development ('
                 . ($recent?->toDateString() ?? 'undated') . ") is older than {$maxDevDays} day(s) — not current news.",
             default => null,
         };

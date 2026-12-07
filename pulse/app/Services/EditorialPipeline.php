@@ -50,6 +50,7 @@ class EditorialPipeline
         // outlet (SourcePolicy, 7 Dec): it is then written with attribution. Others need $minSources.
         $required = \App\Support\SourcePolicy::requiredSources($post, $minSources);
         $editorApproved = ($post->research_package['verification']['decision'] ?? null) === 'approved_manual';
+        $trusted = $editorApproved || \App\Support\SourcePolicy::trusted($post);
         // Too little coverage yet: hold as needs_research; posts:reverify checks for new coverage
         // with a free web search (no AI) a few times, and only a new source sends it back to the AI.
         // Left unmarked it counted as "the story in progress" and stopped all new stories (6 Dec).
@@ -72,7 +73,7 @@ class EditorialPipeline
         if (! $package) {
             return $this->holdForResearch($post, $ai, $braveBefore, 'research stage failed: ' . $why);
         }
-        $check = ResearchAnalyst::assess($package, $required);
+        $check = ResearchAnalyst::assess($package, $required, $trusted);
         $package['assessment'] = $check;
 
         // Only sources about THIS event go any further.
@@ -109,7 +110,9 @@ class EditorialPipeline
         }
 
         // ── WRITING (gpt-5.4-mini) from the verified package ──
-        $brief = ['title' => $post->title, 'category' => $post->category?->name ?? 'News', 'sources' => $sources, 'allow_needs_reporting' => true, 'research' => $package,
+        // A trusted outlet's story is always written: from what it and the other kept outlets report, with a
+        // headline that claims no more than that (never held as "needs reporting" for missing extras).
+        $brief = ['title' => $post->title, 'category' => $post->category?->name ?? 'News', 'sources' => $sources, 'allow_needs_reporting' => ! $trusted, 'research' => $package,
             'single_source' => $verification['decision'] === 'verified' ? null : $verification,
             // The publication floor, to be met from the verified research (Story of Hope = human-interest floor).
             'min_words' => PublishGate::minWords($post->category?->slug === 'story-of-hope' ? 'human_interest' : null, (bool) $post->is_breaking)];

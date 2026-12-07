@@ -80,9 +80,12 @@ class SourcePolicyTest extends TestCase
         $this->assertStringContainsString('Exclusive report by Fox News', $exclusive['reason']);
         $this->assertSame('approved_official', SourcePolicy::decide($this->story('https://www.justice.gov/a'), [], 1, 2)['decision']);
 
-        $review = SourcePolicy::decide($fox, ['sensitivity' => 'unconfirmed_allegation'], 1, 2);
+        $accusation = SourcePolicy::decide($fox, ['sensitivity' => 'unconfirmed_allegation'], 1, 2);
+        $this->assertSame('approved_single', $accusation['decision'], 'a trusted outlet stands on its own report');
+        $this->assertStringContainsString('alleged', SourcePolicy::writerNote($accusation));
+        $review = SourcePolicy::decide($fox, ['sensitivity' => 'private_person'], 1, 2);
         $this->assertSame('manual_review', $review['decision']);
-        $this->assertStringContainsString('unconfirmed allegation', $review['reason']);
+        $this->assertStringContainsString('private person', $review['reason']);
         $this->assertSame('verified', SourcePolicy::decide($fox, ['sensitivity' => 'unconfirmed_allegation'], 2, 2)['decision'], 'corroborated: no review needed');
         $this->assertSame('approved_manual', SourcePolicy::decide($fox, ['sensitivity' => 'anonymous_sources'], 1, 2, manual: true)['decision']);
 
@@ -107,6 +110,25 @@ class SourcePolicyTest extends TestCase
         $this->assertStringContainsString('Never say or imply that other outlets confirmed it', $note);
         $this->assertSame('', SourcePolicy::writerNote(['decision' => 'verified']));
         $this->assertStringContainsString('CRITICAL', SourcePolicy::checkerNote(['verification' => ['decision' => 'approved_single', 'outlet' => 'Fox News']]));
+    }
+
+    public function test_a_trusted_outlets_story_is_not_held_for_missing_extras(): void
+    {
+        // The research wants court papers and finds no exact date: a Fox News / NYT / CBS report is still written.
+        $package = ['packets' => [['packet' => 1, 'same_event' => true], ['packet' => 2, 'same_event' => true]],
+            'newsworthiness' => 'new_event', 'needs_more_research' => true, 'missing_evidence' => ['Official court documents'],
+            'event' => ['event_date' => ''], 'latest_development' => ['date' => '']];
+        $this->assertNull(\App\Services\ResearchAnalyst::assess($package, 1, trusted: true)['hold']);
+        $this->assertNotNull(\App\Services\ResearchAnalyst::assess($package, 2)['hold'], 'an unknown outlet still needs the facts');
+        $this->assertNotNull(\App\Services\ResearchAnalyst::assess(['packets' => [['packet' => 2, 'same_event' => true]]] + $package, 1, trusted: true)['hold'],
+            'the original report must still describe the event');
+        $this->assertNotNull(\App\Services\ResearchAnalyst::assess(['newsworthiness' => 'republished_old_event'] + $package, 1, trusted: true)['reject'],
+            'old news is still rejected');
+
+        $this->assertTrue(SourcePolicy::trusted($this->story('https://www.nytimes.com/a')));
+        $this->assertTrue(SourcePolicy::trusted($this->story('https://www.cbsnews.com/a')));
+        $this->assertFalse(SourcePolicy::trusted($this->story('https://example-local-blog.com/a')));
+        $this->assertStringContainsString('smaller and local outlets', SourcePolicy::writerNote(SourcePolicy::decide($this->story('https://www.foxnews.com/a'), [], 1, 2)));
     }
 
     public function test_same_story_matching(): void

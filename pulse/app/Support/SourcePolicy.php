@@ -92,6 +92,12 @@ class SourcePolicy
         return [1 => 'Official', 2 => 'Established outlet', 3 => 'Other', 4 => 'Copy / blocked'][$tier] ?? 'Unknown';
     }
 
+    /** Is the story's own report official or from an established outlet (Fox News, NYT, CBS, AP…)? */
+    public static function trusted(Post $post): bool
+    {
+        return self::enabled() && self::tier($post->source_url) <= 2;
+    }
+
     /** Is this an editor-approved story (any single-source approval may publish)? */
     public static function approved(Post $post): bool
     {
@@ -124,13 +130,16 @@ class SourcePolicy
             $independent >= $minSources => ['verified', "{$independent} independent sources report the story."],
             $manual => ['approved_manual', 'An editor approved this story from one source.'],
             ! self::enabled() || $tier >= 3 => ['awaiting', "Only {$independent} independent source; a " . Str::lower(self::tierLabel($tier)) . ' source needs another one.'],
-            $sensitivity !== 'none' => ['manual_review', "One source and a sensitive claim (" . str_replace('_', ' ', $sensitivity) . '): an editor must approve it.'],
+            // An official source or established outlet stands on its own report, also for an accusation or
+            // anonymous sources: it is published as THAT outlet's report ("alleged", "according to").
+            // Only claims about a private person (not a public figure) wait for an editor.
+            $sensitivity === 'private_person' => ['manual_review', "One source and a sensitive claim (" . str_replace('_', ' ', $sensitivity) . '): an editor must approve it.'],
             $tier === 1 => ['approved_official', "Official source ({$outlet}): the article reports what the record establishes."],
             $exclusive => ['approved_exclusive', "Exclusive report by {$outlet}: every claim is attributed to it."],
             default => ['approved_single', "One established outlet ({$outlet}): every claim is attributed to it."],
         };
 
-        return ['decision' => $decision, 'label' => self::LABELS[$decision], 'tier' => $tier, 'outlet' => $outlet,
+        return ['decision' => $decision, 'label' => self::LABELS[$decision], 'tier' => $tier, 'outlet' => $outlet, 'sensitivity' => $sensitivity,
             'independent' => $independent, 'reason' => $reason, 'at' => now()->toIso8601String()];
     }
 
@@ -148,9 +157,13 @@ class SourcePolicy
             . (($v['decision'] ?? '') === 'approved_official'
                 ? "to that official record (\"according to the Justice Department\", \"the court filing says\"). "
                 : "to {$outlet} (\"according to an exclusive report by {$outlet}\", \"{$outlet} reported\", \"according to documents reviewed by {$outlet}\"). ")
-            . 'Never say or imply that other outlets confirmed it. Present allegations as allegations, never as established fact. '
-            . 'Add value beyond that one report: use the other research packets only for dated background and context, '
-            . 'and write the article in your own words, never closely following the source\'s wording or structure.';
+            . 'Never say or imply that other outlets confirmed it. Present allegations as allegations, never as established fact'
+            . (($v['sensitivity'] ?? 'none') === 'unconfirmed_allegation' ? ' ("alleged", "accused of", "' . $outlet . ' reported"), and say whether the accused responded' : '')
+            . (($v['sensitivity'] ?? 'none') === 'anonymous_sources' ? ' and say the claims come from unnamed sources ("sources told ' . $outlet . '")' : '')
+            . '. Make ONE fuller article than that report alone: the other packets (smaller and local outlets, official pages) may add '
+            . 'details, quotes, reactions and dated background, each attributed to the outlet or record that reported it. '
+            . 'If the material is thin, write a shorter accurate article rather than padding it, with a headline that claims no more than the reports do. '
+            . 'Write in your own words, never closely following any source\'s wording or structure.';
     }
 
     /** Fact-check rule for a single-source story ('' otherwise). */
@@ -161,7 +174,8 @@ class SourcePolicy
             return '';
         }
 
-        return "SINGLE-SOURCE REPORT: the story rests on one source ({$v['outlet']}); that is allowed. Flag as CRITICAL a claim from it "
+        return "SINGLE-SOURCE REPORT: the story rests on one source ({$v['outlet']}); that is allowed, and details attributed to other "
+            . "packets are allowed when those packets state them. Flag as CRITICAL a claim from it "
             . "stated as independently established fact without attribution, an allegation presented as fact, and any text saying or "
             . "implying that other outlets confirmed the story.\n";
     }
