@@ -54,7 +54,15 @@ class FinalCheck
             $fails['event-passed'] = 'The event this story previews or reports as under way has ended (results were due '
                 . (EventLifecycle::endAt($package)?->toDayDateTimeString() ?? 'earlier') . '). Rewrite it as a verified results or aftermath report, or hold it.';
         }
-        $check = ResearchAnalyst::assess($package);
+        // Same rules as the pipeline used when it chose to write the story (a trusted outlet's report is not held
+        // for missing extras such as court papers). Packages from before 7 Dec have no params: there the
+        // pipeline's own stored verdict decides the "hold" (a reject, e.g. an old event, is re-checked as before).
+        $params = (array) ($package['assessment_params'] ?? []);
+        $check = ResearchAnalyst::assess($package, (int) ($params['min_keep'] ?? 2), (bool) ($params['trusted'] ?? false));
+        $stored = $package['assessment'] ?? null;
+        if (! $params && is_array($stored) && array_key_exists('hold', $stored) && empty($stored['hold']) && empty($stored['reject'])) {
+            $check['hold'] = null;
+        }
         if ($check['reject'] || $check['hold']) {
             $fails['research'] = (string) ($check['reject'] ?? $check['hold']);
         }

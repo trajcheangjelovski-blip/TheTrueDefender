@@ -77,6 +77,9 @@ class EditorialPipeline
         }
         $check = ResearchAnalyst::assess($package, $required, $trusted);
         $package['assessment'] = $check;
+        // FinalCheck re-assesses before publishing with these same rules (7 Dec: it used the strict defaults and
+        // held every trusted-outlet story the pipeline had chosen to write, after all its AI work).
+        $package['assessment_params'] = ['min_keep' => $required, 'trusted' => $trusted];
 
         // Only sources about THIS event go any further.
         $sources = array_values(array_filter($packets, fn ($p, $i) => in_array($i + 1, $check['keep'], true), ARRAY_FILTER_USE_BOTH));
