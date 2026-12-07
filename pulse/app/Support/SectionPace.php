@@ -43,6 +43,16 @@ class SectionPace
         return $score >= self::viralScore();
     }
 
+    /**
+     * The least score a story needs to take its section's DUE turn (setting section_due_min_score, default 50).
+     * Below it, the story only competes on score: a due section must not push a weak item (7 Dec: a holiday
+     * shopping list scored 20 in the Story of Hope feed) ahead of real news.
+     */
+    public static function dueMinScore(): int
+    {
+        return (int) Setting::get('section_due_min_score', 50);
+    }
+
     public static function gapHours(?string $slug): float
     {
         return max(0.0, (float) (self::map('section_gap_hours', self::DEFAULT_GAPS)[(string) $slug] ?? 0));

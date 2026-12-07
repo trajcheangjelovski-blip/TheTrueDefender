@@ -10,7 +10,8 @@ namespace App\Support;
  *      order Politics → US News → World → Story of Hope (the order of the section bonuses),
  *      then by score. Example: politics 90 and world 90 → politics.
  *   2. A DUE SECTION (SectionPace::due: World 3h, Story of Hope 5h have passed since its last
- *      post): its stories go next, World before Story of Hope, then by score.
+ *      post): its stories scored at least section_due_min_score (50) go next, World before
+ *      Story of Hope, then by score.
  *   3. EVERYTHING ELSE: score (or the publish rank) + the section bonus (SectionPace:
  *      Politics +6, US News +4, World +2, Story of Hope 0). Example: politics 80 and world
  *      90 → world, which is viral; politics 82 and world 85 → 88 vs 87, politics.
@@ -41,7 +42,7 @@ class SectionTurn
         if (SectionPace::isViral($score)) {
             return [0, -$bonus, -$value];
         }
-        if ($due) {
+        if ($due && $score >= SectionPace::dueMinScore()) {
             return [1, -$bonus, -$value];
         }
 

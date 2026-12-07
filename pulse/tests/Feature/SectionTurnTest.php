@@ -144,6 +144,10 @@ class SectionTurnTest extends TestCase
         usort($stories, fn ($a, $b) => $key(...$a) <=> $key(...$b));
         $this->assertSame('world', $stories[0][0]);
         $this->assertSame('politics:91', $this->first([['politics', 91], ['world', 60]]), 'a viral story still goes first');
+
+        // A weak item does not take the due turn (a holiday shopping list scored 20).
+        $this->assertSame([2, 0, -20], SectionTurn::key('story-of-hope', 20, null, true));
+        $this->assertSame(1, SectionTurn::key('story-of-hope', 50, null, true)[0]);
     }
 
     public function test_a_section_with_no_post_today_is_due_and_its_daily_maximum_ends_that(): void
