@@ -36,7 +36,7 @@ class FlaggedClaimRemover
         }
 
         [$out, $removed] = self::removeSentences($body, $claims);
-        if (! self::stillClean($out, $sources, $research)) {
+        if (! self::stillClean($out, $sources, $research, $body)) {
             return null;
         }
 
@@ -76,7 +76,7 @@ class FlaggedClaimRemover
         }
 
         [$out, $removed] = self::removeSentences($body, $located);
-        if (! $removed || ! self::stillClean($out, $sources, $research)) {
+        if (! $removed || ! self::stillClean($out, $sources, $research, $body)) {
             return null;
         }
 
@@ -164,8 +164,12 @@ class FlaggedClaimRemover
     }
 
     /** The trimmed article must pass the deterministic checks on its own. */
-    private static function stillClean(string $out, array $sources, ?array $research): bool
+    private static function stillClean(string $out, array $sources, ?array $research, string $before = ''): bool
     {
+        // #95 (7 Dec): removing "Steve Fulop, CEO of the Partnership for New York City, said…" left a bare "Fulop said".
+        if (count(EditorialStandards::personIntroProblems($out, $research)) > count(EditorialStandards::personIntroProblems($before, $research))) {
+            return false;
+        }
         $again = array_merge(
             ExactQuoteVerifier::findings($out, $sources, []),
             NamedEntityVerifier::findings($out, $sources, []),

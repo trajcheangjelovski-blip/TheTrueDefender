@@ -265,6 +265,13 @@ class WebResearcher
                 $out[] = $query;
             }
         }
+        // Any governor, mayor or attorney general: their office's own announcement is the primary source for the
+        // figures and terms of a proposal (#95, 7 Dec: the governor's office gave "at least $8.5 billion"; one outlet
+        // printed $7.5 billion without the $1 billion it left out).
+        if (preg_match('/\b(Gov(?:ernor|\.)|Mayor|Attorney General)\s+([A-Z][a-z]+\s+[A-Z][a-z]+)/', $text, $m)) {
+            $office = str_starts_with($m[1], 'Gov') ? 'Governor' : $m[1];
+            $out[] = "{$office} {$m[2]} announces press release";
+        }
 
         return array_slice($out, 0, 4);
     }

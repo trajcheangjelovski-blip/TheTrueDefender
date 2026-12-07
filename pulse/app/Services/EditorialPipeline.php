@@ -166,7 +166,8 @@ class EditorialPipeline
 
         Log::info("Editorial pipeline #{$post->id}: {$post->review_status} ({$fc['critical']} critical, {$ai->usage()['calls']} AI calls) · scorecard "
             . "{$card['score']}/100" . ($card['blocked'] ? ' BLOCKED: ' . implode(', ', $card['critical_failed']) : '')
-            . ($card['failed'] ? ' · failed: ' . implode(', ', $card['failed']) : ''));
+            . ($card['failed'] ? ' · failed: ' . implode(', ', $card['failed']) : '')
+            . (($gate = array_keys(PublishGate::failures($post))) ? ' · publish gate: ' . implode(', ', $gate) : ' · publish gate: pass'));
 
         // Verified but still under the floor (breaking or regular): ONE expand pass
         // from the story's own verified sources, re-checked; the longer version is
@@ -342,8 +343,9 @@ EDITOR NOTE: " . $opts['note'] : ''),
     {
         $fc = $this->checker->check($ai, $draft['headline'], $draft['body'], $sources, $asOf, false, $research, (string) ($draft['excerpt'] ?? ''));
         $floor = $post ? PublishGate::minWords($draft['story_type'] ?? null, (bool) $post->is_breaking) : 0;
-        $wordingOf = function (array $d) use ($post): array {
+        $wordingOf = function (array $d) use ($post, $research): array {
             $probe = new Post(['title' => $d['headline'], 'body' => $d['body'], 'excerpt' => $d['excerpt'] ?? null]);
+            $probe->forceFill(['research_package' => $research]);
             if ($post) {
                 $probe->id = $post->id;
             }

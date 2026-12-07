@@ -43,6 +43,21 @@ class LeadCheck
             }
         }
 
+        // The opening adds almost nothing to the excerpt (#95, 7 Dec: "Governor Kathy Hochul announced Monday a proposal to
+        // raise taxes on large corporations and wealthy New Yorkers…" / "Gov. Kathy Hochul announced Monday that she plans
+        // to raise taxes on large corporations and wealthy New Yorkers…"): most of the excerpt is in the first lead
+        // sentence, and that sentence brings under 30% new words.
+        if ($leadSentences) {
+            $l = self::words($leadSentences[0]);
+            $e = self::words($excerpt);
+            if (count($l) >= 8 && count($e) >= 8) {
+                $shared = count(array_intersect($l, $e));
+                if ($shared / count($e) >= 0.6 && (count($l) - $shared) / count($l) < 0.3) {
+                    return true;
+                }
+            }
+        }
+
         return self::jaccard($excerpt, implode(' ', array_slice($leadSentences, 0, 2))) >= self::OVERALL_SIMILARITY;
     }
 
@@ -232,8 +247,10 @@ class LeadCheck
     {
         $stop = array_flip(['the', 'a', 'an', 'and', 'or', 'of', 'to', 'in', 'on', 'at', 'for', 'with', 'by', 'as', 'is', 'was', 'were', 'be', 'that', 'this', 'it', 'its', 'from', 'said', 'says']);
         preg_match_all('/[\p{L}\p{N}]+/u', mb_strtolower($text), $m);
+        $fold = ['gov' => 'governor', 'sen' => 'senator', 'rep' => 'representative'];
+        $w = array_map(fn ($x) => $fold[$x] ?? $x, $m[0]);
 
-        return array_values(array_unique(array_filter($m[0], fn ($w) => ! isset($stop[$w]) && mb_strlen($w) > 1)));
+        return array_values(array_unique(array_filter($w, fn ($w) => ! isset($stop[$w]) && mb_strlen($w) > 1)));
     }
 
     /** Share of $a's distinct content words that occur in $b. */

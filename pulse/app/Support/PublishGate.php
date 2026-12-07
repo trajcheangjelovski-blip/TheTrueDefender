@@ -276,6 +276,27 @@ class PublishGate
             $fails['take-overlap'] = '"Our Take" repeats an 8-word phrase from a recent article\'s "Our Take".';
         }
 
+        // Editorial standards (EditorialStandards; 7 Dec, #95 Hochul): people introduced with full name and title,
+        // no loaded political characterization in our own voice, no paragraph that repeats another, and a proposal
+        // headlined as a proposal.
+        if (! self::isOpinion($post)) {
+            $research = is_array($post->research_package) ? $post->research_package : null;
+            foreach (EditorialStandards::personIntroProblems((string) $post->body, $research) as $i => $msg) {
+                $fails['person-intro' . ($i ? '-' . $i : '')] = $msg;
+            }
+            if ($phrase = EditorialStandards::loadedLanguage($post->title . "\n" . $post->excerpt . "\n" . $post->body)) {
+                $fails['loaded-language'] = 'Uses the politically loaded phrase "' . $phrase . '" in our own voice. Use such words only inside quotation '
+                    . 'marks as a named speaker\'s exact words; otherwise describe the position neutrally (for example "warned that she would raise taxes").';
+            }
+            if ($pair = EditorialStandards::repeatedParagraph((string) $post->body)) {
+                $fails['repeated-paragraph'] = 'A paragraph repeats what another paragraph says ("' . mb_substr($pair[1], 0, 80)
+                    . '…"). Remove the repetition and use the space for a verified fact the article does not have yet.';
+            }
+            if ($why = EditorialStandards::headlineProposalProblem((string) $post->title, $research)) {
+                $fails['headline-proposal'] = $why;
+            }
+        }
+
         // News is not opinion (policy §7): no opinion section inside a news article.
         if (! self::isOpinion($post) && ($label = self::opinionSection((string) $post->body))) {
             $fails['opinion-in-news'] = 'News article contains an opinion section ("' . $label . '").';
@@ -335,6 +356,10 @@ class PublishGate
         $words = str_word_count(strip_tags((string) $post->body));
         $decision = (string) ($post->research_package['verification']['decision'] ?? '');
         $headline = $critical->filter(fn ($i) => preg_match('/^The (headline|excerpt) (says|states)/', (string) ($i['problem'] ?? '')));
+        $figures = $critical->filter(fn ($i) => str_starts_with((string) ($i['problem'] ?? ''), 'The article presents money figures'));
+        $has = fn (array $prefixes) => (bool) array_filter(array_keys($wording), fn ($k) => (bool) array_filter($prefixes, fn ($p) => str_starts_with($k, $p)));
+        $research = is_array($post->research_package) ? $post->research_package : null;
+        $place = self::isOpinion($post) ? null : EditorialStandards::headlineMissingPlace((string) $post->title, $research);
         $history = $critical->filter(fn ($i) => preg_match('/\b(1[89]|20)\d\d\b/', (string) ($i['claim'] ?? '') . ' ' . ($i['problem'] ?? '')));
         $c = fn (?bool $pass, bool $crit, string $note) => ['pass' => $pass, 'critical' => $crit, 'note' => $note];
 
@@ -344,9 +369,14 @@ class PublishGate
             'source_reliability' => $c($decision === 'verified' || str_starts_with($decision, 'approved_') || self::distinctSourceCount($post) >= 2, true,
                 ($decision ?: 'no source decision') . ', ' . self::distinctSourceCount($post) . ' distinct source(s).'),
             'news_freshness' => $c(self::staleness($post) === null, true, self::staleness($post) ?? 'Event and source are current.'),
-            'headline_accuracy' => $c($headline->isEmpty(), true, $headline->isEmpty() ? 'Headline claims match the sources.' : (string) $headline->first()['problem']),
+            'headline_accuracy' => $c($headline->isEmpty() && ! $has(['headline-proposal']), true, $headline->isNotEmpty() ? (string) $headline->first()['problem']
+                : ($wording['headline-proposal'] ?? 'Headline claims match the sources.')),
+            'figure_consistency' => $c($figures->isEmpty(), true, $figures->isEmpty() ? 'No unexplained difference between money figures.' : (string) $figures->first()['problem']),
+            'people_identified' => $c(! $has(['person-intro']), false, $has(['person-intro']) ? (string) collect($wording)->first(fn ($v, $k) => str_starts_with($k, 'person-intro')) : 'People introduced with full name and title.'),
+            'political_neutrality' => $c(! $has(['loaded-language']), false, $wording['loaded-language'] ?? 'No loaded political language in our own voice.'),
+            'headline_context' => $c($place === null, false, $place === null ? 'Headline names the place, or none is needed.' : "Headline does not name the place ({$place})."),
             'historical_accuracy' => $c($history->isEmpty(), true, $history->isEmpty() ? 'No dated claim was found wrong.' : (string) $history->first()['problem']),
-            'originality' => $c(! array_intersect(array_keys($wording), ['headline-echo', 'near-duplicate-sentence']) && ! isset($fails['ai-tell']), false,
+            'originality' => $c(! $has(['headline-echo', 'near-duplicate-sentence', 'repeated-paragraph', 'repeated-sentence']) && ! isset($fails['ai-tell']), false,
                 isset($fails['ai-tell']) ? $fails['ai-tell'] : 'Own wording, no copied structure flagged.'),
             'writing_quality' => $c(! array_intersect(array_keys($wording), ['lead-missing', 'excerpt-repeats-lead', 'background-ending', 'unrelated-ending', 'ending-repeats-opening']), false,
                 $wording ? implode(' ', array_slice($wording, 0, 1)) : 'Lead, structure and ending pass.'),

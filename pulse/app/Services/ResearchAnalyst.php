@@ -103,6 +103,14 @@ class ResearchAnalyst
 
         4. FACTS. confirmed_facts: each established fact with the packet numbers that state it (prefer official /
            primary packets). quotes: verbatim and CONTINUOUS (never join two remarks), with speaker, packet, the occasion (which interview or appearance) and its date YYYY-MM-DD ("" if no packet states it) — a statement made in an earlier interview is not a statement made at a later event. chronology: dated steps in order.
+           MONEY: for every amount record in figures what it is (existing spending, new revenue, one-time or initial money,
+           projected total), per year or in all, and from which year. When packets give different totals, check whether
+           one leaves out a component the other includes (for example $4.5B existing + $3B new = $7.5B, while the official
+           figure adds an initial $1B for at least $8.5B) and record the reconciliation in reconciled, naming the official
+           or primary figure. A figure a packet attributes to the official source ("according to the governor's office",
+           her op-ed, the agency's release) outranks another outlet's own arithmetic.
+           PEOPLE: in event.who give each person's full name and current title or role exactly as the packets state it
+           ("Steve Fulop (CEO, Partnership for New York City)").
            LAWS AND RULES (any story, not only politics): when a packet says what a law, regulation or policy requires
            or punishes, add it to legal (layer law_permits_or_requires, status statute_or_rule) with EVERY condition
            word for word (knowingly, intentionally, if convicted, a threshold). What an institution, court or

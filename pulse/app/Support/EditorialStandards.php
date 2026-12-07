@@ -1,0 +1,338 @@
+<?php
+
+namespace App\Support;
+
+/**
+ * Deterministic editorial-standards checks (no model call) on a finished draft. Publishing rules: each problem
+ * goes to the fix loop as a MUST FIX and blocks publication (PublishGate::originality) until it is gone.
+ *
+ * 7 Dec 2026, #95 "Hochul Proposes $3B Tax Hikes to Fund Universal Child Care Expansion":
+ *  - PEOPLE. The sentence introducing "Steve Fulop, CEO of the Partnership for New York City" was removed by the
+ *    automatic claim remover (it misquoted him), leaving a bare "…," Fulop said. A person's first mention must give
+ *    the full name, and the title when the research gives one.
+ *  - POLITICAL LANGUAGE. "Republican challenger Bruce Blakeman had warned that Hochul would raise taxes to fulfill a
+ *    liberal wish list" took the source outlet's loaded paraphrase into our own voice.
+ *  - REPETITION. The excerpt and the opening said the same thing (see LeadCheck::excerptRepeatsLead); a paragraph
+ *    that restates another paragraph adds nothing.
+ *  - HEADLINES. A proposal must read as a proposal; the place belongs in the headline (scorecard signal).
+ * The person and headline checks use the research package (who, quote speakers, event type, place).
+ */
+class EditorialStandards
+{
+    /** Politically loaded characterizations: acceptable only inside quotation marks, as a named speaker's words. */
+    public const LOADED = [
+        'liberal wish list', 'progressive wish list', 'conservative wish list', 'socialist wish list', 'leftist wish list',
+        'radical left', 'radical-left', 'radical right', 'loony left', 'hard-left agenda', 'socialist agenda', 'leftist agenda',
+        'woke', 'job-killing', 'job killing', 'job killer', 'job-killer', 'tax-and-spend', 'slush fund', 'boondoggle',
+        'power grab', 'witch hunt', 'witch-hunt', 'cronies', 'illegals', 'illegal aliens', 'failed policies', 'pandering',
+        'handouts', 'freebies', 'soaking the rich', 'soak the rich', 'fake news', 'deep state', 'globalists', 'open-borders agenda',
+        'unhinged', 'lunatic', 'disastrous policies', 'extremist agenda', 'sanctuary city crowd', 'nanny state',
+    ];
+
+    /** Words in a research name that make it an organization or place, not a person. */
+    private const NOT_PERSON = [
+        'Department', 'State', 'States', 'City', 'County', 'University', 'College', 'School', 'Party', 'Partnership', 'Corp',
+        'Inc', 'Fund', 'Post', 'Times', 'News', 'Council', 'Committee', 'Office', 'House', 'Senate', 'Assembly', 'Court',
+        'Police', 'Republicans', 'Democrats', 'America', 'American', 'York', 'Jersey', 'Street', 'Wall',
+        'Administration', 'Agency', 'Bureau', 'Service', 'Army', 'Navy', 'Force', 'Corps', 'Association', 'Institute',
+        'Foundation', 'Company', 'Group', 'Bank', 'Board', 'Commission', 'Ministry', 'Government', 'Union', 'Nation',
+        'Nations', 'Center', 'Centre', 'Hospital', 'Church', 'Club', 'Team', 'League', 'Network', 'Media', 'Press',
+        'Federal', 'National', 'International', 'Kingdom', 'Republic', 'Coast', 'Guard', 'Capitol', 'Hill', 'Town', 'Village',
+        'Valley', 'Muslim', 'Forum', 'Times', 'Journal', 'Airlines', 'Motors', 'Systems', 'Technologies', 'Holdings', 'Partners',
+    ];
+
+    /** Title words: when the research gives one for a person, the first mention must carry it (or its abbreviation). */
+    private const TITLES = [
+        'ceo' => 'ceo|chief executive', 'president' => 'president', 'director' => 'director', 'chair' => 'chair\w*',
+        'chairman' => 'chair\w*', 'chairwoman' => 'chair\w*', 'governor' => 'gov\.?|governor', 'gov' => 'gov\.?|governor',
+        'mayor' => 'mayor', 'senator' => 'sen\.?|senator', 'sen' => 'sen\.?|senator', 'representative' => 'rep\.?|representative|congress\w*',
+        'rep' => 'rep\.?|representative|congress\w*', 'secretary' => 'sec\.?|secretary', 'spokesperson' => 'spokes\w*',
+        'spokesman' => 'spokes\w*', 'spokeswoman' => 'spokes\w*', 'commissioner' => 'commissioner', 'judge' => 'judge',
+        'justice' => 'justice', 'minister' => 'minister', 'chief' => 'chief', 'founder' => 'founder', 'executive' => 'executive',
+        'professor' => 'professor|prof\.', 'candidate' => 'candidate|nominee|challenger', 'challenger' => 'challenger|candidate|opponent',
+        'coach' => 'coach', 'speaker' => 'speaker', 'chancellor' => 'chancellor', 'superintendent' => 'superintendent',
+        'sheriff' => 'sheriff', 'prosecutor' => 'prosecutor|attorney', 'economist' => 'economist', 'analyst' => 'analyst',
+        'leader' => 'leader',
+    ];
+
+    /** Headline words that mark a proposal, plan or demand rather than an enacted change. */
+    private const PROPOSAL_WORDS = '/\b(?:propos\w*|plans?|planned|planning|pitch\w*|seeks?|seeking|push\w*|calls? for|urg\w*|wants?|would|could|may|might|aims?|eyes?|weighs?|consider\w*|unveil\w*|floats?|bill|budget|vows?|pledg\w*|threaten\w*|asks?|requests?|introduc\w*|backs?|outlin\w*|offers?|suggest\w*|recommend\w*)\b/i';
+
+    // ── People ────────────────────────────────────────────────────────────────
+
+    /** Words before a name that are a title, office or descriptor, not part of the name. */
+    private const NAME_PREFIX = [
+        'gov', 'governor', 'mayor', 'sen', 'senator', 'rep', 'representative', 'president', 'vice', 'secretary', 'judge',
+        'justice', 'dr', 'mr', 'ms', 'mrs', 'gen', 'lt', 'col', 'sgt', 'capt', 'maj', 'chief', 'commissioner', 'speaker',
+        'former', 'republican', 'democratic', 'democrat', 'supreme', 'leader', 'director', 'cia', 'fbi', 'prime', 'minister',
+        'deputy', 'acting', 'attorney', 'general', 'ceo', 'chairman', 'chair', 'coach', 'pope', 'king', 'queen', 'prince',
+        'princess', 'sheikh', 'ayatollah', 'rabbi', 'rev', 'father', 'sir', 'dame', 'lord', 'lady', 'house', 'senate',
+        'minority', 'majority', 'whip', 'israeli', 'iraqi', 'saudi', 'pakistani', 'afghan', 'thai', 'qatari', 'emirati',
+        'kuwaiti', 'yemeni', 'somali', 'american', 'mexican', 'cuban', 'korean', 'african', 'opposition', 'state', 'u', 's',
+    ];
+
+    /** One word of a personal name: "Steve", "O'Brien", "al-Sharaa". */
+    private const NAME_WORD = '(?:(?:Mc|Mac|O\')?[A-Z][a-z]+(?:[-\'][A-Z][a-z]+)?|(?:al|el|bin|ibn|abu|de|van|von|di|da|du|le|la)-[A-Z][a-z]+)';
+
+    /**
+     * People the research names, each with the title words the research gives for them.
+     *
+     * @return array<int,array{first:string,last:string,full:string,titles:array<int,string>,source:string}>
+     */
+    public static function people(?array $research): array
+    {
+        if (! $research) {
+            return [];
+        }
+        $strings = array_merge(
+            (array) ($research['event']['who'] ?? []),
+            array_column((array) ($research['quotes'] ?? []), 'speaker'),
+            array_column((array) ($research['claims'] ?? []), 'asserted_by'),
+            array_column((array) ($research['figures'] ?? []), 'asserted_by'),
+            array_column((array) ($research['appearances'] ?? []), 'person'),
+        );
+        $out = [];
+        foreach ($strings as $string) {
+            // "West Valley Muslim Association (WVMA) / Razi Mohiuddin (founder), Lubna Shaikh (executive director)"
+            foreach (preg_split('~\s*(?:/|;|\),)\s*~', trim((string) $string)) ?: [] as $segment) {
+                $segment = trim($segment);
+                $re = '/(?<![\p{L}-])((?:' . self::NAME_WORD . '\.?\s+){0,4}' . self::NAME_WORD . ')(?![\p{L}])(\s+[A-Z][a-z]+)?/u';
+                if ($segment === '' || ! preg_match_all($re, preg_replace('/\s+[A-Z]\.(?=\s)/', '', $segment), $all, PREG_SET_ORDER)) {
+                    continue;
+                }
+                $words = null;
+                foreach ($all as $m) {
+                    // A name followed by another capitalized word ("West Valley Muslim Association") is an organization.
+                    if (! empty($m[2]) && in_array(trim($m[2]), self::NOT_PERSON, true)) {
+                        continue;
+                    }
+                    $w = preg_split('/\s+/', trim($m[1]));
+                    $prefix = fn (string $x) => in_array(mb_strtolower(rtrim($x, '.')), self::NAME_PREFIX, true) || preg_match('/^[A-Z][a-z]+(?:ian|ese|ish)$/', $x);
+                    while (count($w) > 2 && $prefix($w[0])) {
+                        array_shift($w);
+                    }
+                    if ($w && $prefix($w[0])) {
+                        array_shift($w);
+                    }
+                    if (count($w) >= 2 && ! array_intersect($w, self::NOT_PERSON)) {
+                        $words = $w;
+                        break;
+                    }
+                }
+                if (! $words) {
+                    continue;
+                }
+                $titles = [];
+                preg_match_all('/[a-z]+/', mb_strtolower($segment), $t);
+                foreach ($t[0] as $w) {
+                    if (isset(self::TITLES[$w])) {
+                        $titles[] = $w;
+                    }
+                }
+                $first = $words[0];
+                $last = end($words);
+                $key = $first . ' ' . $last;
+                if (! isset($out[$key]) || (! $out[$key]['titles'] && $titles)) {
+                    $out[$key] = ['first' => $first, 'last' => $last, 'full' => $key, 'titles' => array_values(array_unique($titles)), 'source' => trim((string) $string)];
+                }
+            }
+        }
+
+        return array_values($out);
+    }
+
+    /**
+     * Problems with how people are introduced: a first mention by surname only, or without any of the titles the
+     * research gives. Text inside quotation marks is a speaker's words and is skipped.
+     *
+     * @return array<int,string>
+     */
+    public static function personIntroProblems(string $bodyHtml, ?array $research): array
+    {
+        $people = self::people($research);
+        if (! $people || trim($bodyHtml) === '') {
+            return [];
+        }
+        $text = self::unquoted(self::plain(preg_replace('#<p[^>]*class="[^"]*(?:correction-note|update-note)[^"]*"[^>]*>.*?</p>#is', '', $bodyHtml)));
+        $sentences = ReportingCheck::sentences($text);
+        $surnames = array_count_values(array_column($people, 'last'));
+        $out = [];
+        foreach ($people as $p) {
+            if (! preg_match_all('/(?<![\p{L}-])' . preg_quote($p['last'], '/') . '(?![\p{L}])/u', $text, $m, PREG_OFFSET_CAPTURE)) {
+                continue;
+            }
+            // Two people share the surname and this one's first name is not in the article: a bare surname is the other's.
+            if ($surnames[$p['last']] > 1 && ! preg_match('/(?<![\p{L}])' . preg_quote($p['first'], '/') . '(?![\p{L}])/u', $text)) {
+                continue;
+            }
+            foreach ($m[0] as [, $pos]) {
+                $before = substr($text, max(0, $pos - 60), min(60, $pos));
+                $withFirst = preg_match('/(?<![\p{L}])' . preg_quote($p['first'], '/') . '(?:\s+[A-Z]\.)?(?:\s+[A-Z][a-z]+)?\s+$/u', $before);
+                $titleBefore = preg_match('/\b(?:Gov|Sen|Rep|Mr|Ms|Mrs|Dr|Mayor|President|Secretary|Judge|Speaker|Chief|Commissioner|Director|Leader)\.?\s+$/u', $before);
+                $otherName = ! $titleBefore && preg_match('/\b[A-Z][a-z]+\s+$/u', $before);
+                // Another person with this surname ("Thomas Begay" … "Ron Begay"): keep looking.
+                // A bare surname shared by two people ("Esphorst said" after "Julie Esphorst") cannot be assigned: skip it too.
+                if (! $withFirst && $surnames[$p['last']] > 1) {
+                    continue;
+                }
+                if ($withFirst || $otherName) {
+                    // Introduced with a full name: one of the research's titles belongs in that sentence.
+                    $sentence = self::sentenceAt($sentences, $text, $pos);
+                    if ($p['titles'] && $sentence !== null
+                        && ! preg_match('/\b(?:' . implode('|', array_map(fn ($t) => self::TITLES[$t], $p['titles'])) . ')/i', $sentence)) {
+                        $out[] = "The first mention of {$p['full']} does not say who this is: the research gives \"{$p['source']}\". "
+                            . 'Give the current title or role on first reference, as the sources state it.';
+                    }
+                    break;
+                }
+                // Introduced by first name earlier ("his daughter Aubrey"): fine.
+                if (preg_match('/(?<![\p{L}])' . preg_quote($p['first'], '/') . '(?![\p{L}])/u', substr($text, 0, $pos))) {
+                    break;
+                }
+                $out[] = "The first mention of \"{$p['last']}\" gives only the surname. Introduce the person on first reference with the full name "
+                    . "and current title as the sources give them (research: \"{$p['source']}\"), then use the surname alone. If you remove a "
+                    . 'sentence that introduces someone, introduce them again where they next appear.';
+                break;
+            }
+        }
+
+        return array_values(array_unique($out));
+    }
+
+    // ── Political language ───────────────────────────────────────────────────────
+
+    /** The first loaded political phrase used outside quotation marks, or null. */
+    public static function loadedLanguage(string $text): ?string
+    {
+        $plain = ' ' . mb_strtolower(self::unquoted(self::plain($text))) . ' ';
+        foreach (self::LOADED as $phrase) {
+            if (preg_match('/(?<![\p{L}-])' . preg_quote($phrase, '/') . '(?![\p{L}-])/u', $plain)) {
+                return $phrase;
+            }
+        }
+
+        return null;
+    }
+
+    // ── Repetition ─────────────────────────────────────────────────────────────
+
+    /**
+     * Two paragraphs where most of the shorter one's content words are already in the other: it adds nothing.
+     *
+     * @return array{0:string,1:string}|null
+     */
+    public static function repeatedParagraph(string $bodyHtml): ?array
+    {
+        $bodyHtml = (string) preg_replace('#<p[^>]*class="[^"]*(?:correction-note|update-note)[^"]*"[^>]*>.*?</p>#is', '', $bodyHtml);
+        preg_match_all('/<p[^>]*>(.*?)<\/p>/is', $bodyHtml, $m);
+        $paras = array_values(array_filter(array_map(fn ($p) => trim(self::plain($p)), $m[1] ?? []), fn ($p) => count(self::words($p)) >= 15));
+        for ($i = 0; $i < count($paras); $i++) {
+            for ($j = $i + 1; $j < count($paras); $j++) {
+                [$a, $b] = count(self::words($paras[$i])) <= count(self::words($paras[$j])) ? [$paras[$i], $paras[$j]] : [$paras[$j], $paras[$i]];
+                $wa = self::words($a);
+                // Paragraphs that differ in a figure or numbered label state different facts.
+                if (self::digits($a) !== self::digits($b)) {
+                    continue;
+                }
+                if (count(array_intersect($wa, self::words($b))) / count($wa) >= 0.75) {
+                    return [$paras[$i], $paras[$j]];
+                }
+            }
+        }
+
+        return null;
+    }
+
+    // ── Headlines ──────────────────────────────────────────────────────────────
+
+    /** A headline that presents a proposal or plan as done, or null. */
+    public static function headlineProposalProblem(string $title, ?array $research): ?string
+    {
+        $type = mb_strtolower((string) ($research['event']['event_type'] ?? ''));
+        if (! preg_match('/\b(?:propos\w*|plan|plans|bill|budget proposal)\b/', $type) || preg_match(self::PROPOSAL_WORDS, $title)) {
+            return null;
+        }
+
+        return 'The research describes this as a proposal or plan ("' . trim((string) ($research['event']['event_type'] ?? '')) . '"), but the headline reads as if '
+            . 'it already happened. Say "proposes", "plans", "seeks" or "would" in the headline; never present a proposal as approved or in effect.';
+    }
+
+    /** The place the research names that the headline leaves out, or null (scorecard signal, not a block). */
+    public static function headlineMissingPlace(string $title, ?array $research): ?string
+    {
+        $where = trim((string) preg_replace('/\(.*$/s', '', (string) ($research['event']['where'] ?? '')));
+        if ($where === '' || ! preg_match_all('/\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\b/', $where, $m)) {
+            return null;
+        }
+        $generic = ['State', 'City', 'County', 'The', 'University', 'Capitol', 'Downtown', 'Near', 'In'];
+        $abbr = ['New York' => 'NY|N\.Y\.|NYC|New York', 'California' => 'Calif\.?|California|CA', 'Washington' => 'Washington|DC|D\.C\.', 'United States' => 'U\.?S\.?|US|America'];
+        foreach ($m[0] as $place) {
+            $place = trim(implode(' ', array_diff(explode(' ', $place), $generic)));
+            if ($place === '') {
+                continue;
+            }
+            $re = $abbr[$place] ?? preg_quote($place, '/');
+            if (preg_match('/\b(?:' . $re . ')\b/', $title)) {
+                return null;
+            }
+        }
+
+        // Report the broadest part ("Simi Valley, California" → "California").
+        $parts = array_values(array_filter(array_map('trim', explode(',', $where))));
+
+        return end($parts) ?: $where;
+    }
+
+    // ── helpers ───────────────────────────────────────────────────────────────
+
+    /** Tokens containing a digit, sorted: the figures a text carries. */
+    private static function digits(string $text): array
+    {
+        preg_match_all('/\S*\d\S*/u', mb_strtolower($text), $m);
+        $t = array_map(fn ($x) => trim($x, '.,;:!?"“”()'), $m[0]);
+        sort($t);
+
+        return $t;
+    }
+
+    private static function sentenceAt(array $sentences, string $text, int $pos): ?string
+    {
+        $cursor = 0;
+        foreach ($sentences as $s) {
+            $at = strpos($text, $s, $cursor);
+            if ($at === false) {
+                continue;
+            }
+            if ($pos >= $at && $pos < $at + strlen($s)) {
+                return $s;
+            }
+            $cursor = $at + strlen($s);
+        }
+
+        return null;
+    }
+
+    public static function plain(string $html): string
+    {
+        return ReportingCheck::plain(preg_replace('/<h[1-6][^>]*>.*?<\/h[1-6]>/is', "\n", $html));
+    }
+
+    /** Text with quotations blanked out: what is left is our own voice. */
+    public static function unquoted(string $text): string
+    {
+        return (string) preg_replace('/“[^”]*”|"[^"\n]*"/u', ' ', $text);
+    }
+
+    /** @return array<int,string> distinct content words, with title abbreviations folded */
+    public static function words(string $text): array
+    {
+        static $stop = null;
+        $stop ??= array_flip(['the', 'a', 'an', 'and', 'or', 'of', 'to', 'in', 'on', 'at', 'for', 'with', 'by', 'as', 'is', 'was', 'were', 'be', 'that',
+            'this', 'it', 'its', 'from', 'said', 'says', 'she', 'he', 'they', 'her', 'his', 'their', 'has', 'have', 'had', 'will', 'would', 'which', 'who']);
+        $fold = ['gov' => 'governor', 'sen' => 'senator', 'rep' => 'representative', 'govs' => 'governors'];
+        preg_match_all('/[\p{L}\p{N}]+/u', mb_strtolower($text), $m);
+        $w = array_map(fn ($x) => $fold[$x] ?? $x, $m[0]);
+
+        return array_values(array_unique(array_filter($w, fn ($x) => ! isset($stop[$x]) && mb_strlen($x) > 1)));
+    }
+}

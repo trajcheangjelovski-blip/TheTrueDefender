@@ -74,7 +74,63 @@ class ReportingCheck
             self::weekdays($bodyHtml, $sources, $evidence),
             self::legal($title, $bodyHtml, $excerpt, $evidence),
             self::freshness($bodyHtml, $research, $sources),
+            self::figureDiscrepancy($bodyHtml, $research),
         );
+    }
+
+    // ── 4. Money figures presented as differing ─────────────────────────────────────
+
+    /** "a slightly different total", "the figures differ", "discrepancy"… */
+    private const DISCREPANCY = '/\b(?:(?:slightly|somewhat|significantly)\s+)?(?:different|higher|lower|smaller|larger)\s+(?:total|figure|number|amount|estimate|tally|sum)s?\b|\bdiscrepanc\w*|\bconflicting\s+(?:figures?|totals?|numbers?|estimates?|amounts?)|\b(?:figures?|totals?|numbers?|estimates?|amounts?)\s+(?:differ|vary|varies|conflict)\w*/i';
+
+    /**
+     * #95 (7 Dec): the article said Fingerlakes1 and VINnews put the total at "at least $8.5 billion" and "The New York
+     * Post reported a slightly different total of $7.5 billion". The research desk had reconciled them ($4.5B existing +
+     * $3B new taxes = $7.5B; the governor's office adds the initial $1B from Wall Street revenue: $8.5B). An article
+     * must explain how money figures relate; a discrepancy nobody has explained goes to an editor.
+     */
+    private static function figureDiscrepancy(string $bodyHtml, ?array $research): array
+    {
+        $out = [];
+        foreach (self::sentences(self::plain($bodyHtml)) as $sentence) {
+            if (! preg_match(self::DISCREPANCY, $sentence) || ! ($amounts = self::money($sentence))) {
+                continue;
+            }
+            $resolution = null;
+            foreach ((array) ($research['reconciled'] ?? []) as $r) {
+                $text = ($r['discrepancy'] ?? '') . ' ' . ($r['resolution'] ?? '');
+                if (array_intersect(array_map('strval', $amounts), array_map('strval', self::money($text)))) {
+                    $resolution = trim((string) ($r['resolution'] ?? ''));
+                    break;
+                }
+            }
+            $out[] = [
+                'claim' => $sentence,
+                'problem' => 'The article presents money figures as differing without explaining how they relate'
+                    . ($resolution ? ". The research reconciled them: {$resolution}" : ', and the research does not reconcile them.'),
+                'severity' => 'critical',
+                'fix' => $resolution
+                    ? 'Explain in plain words what each figure includes (existing spending, new revenue, one-time money, the total, the period) and lead with the figure the official source gives; do not call them different totals.'
+                    : '',   // unexplained: needs an editor
+            ];
+        }
+
+        return $out;
+    }
+
+    /** @return array<int,float> money amounts in a text, in dollars */
+    private static function money(string $text): array
+    {
+        preg_match_all('/\$\s?(\d[\d,]*(?:\.\d+)?)\s*(trillion|billion|million|thousand|[TBMK]\b)?/i', $text, $m, PREG_SET_ORDER);
+        $out = [];
+        foreach ($m as $x) {
+            $mult = match (mb_strtolower($x[2] ?? '')) {
+                'trillion', 't' => 1e12, 'billion', 'b' => 1e9, 'million', 'm' => 1e6, 'thousand', 'k' => 1e3, default => 1,
+            };
+            $out[] = round((float) str_replace(',', '', $x[1]) * $mult);
+        }
+
+        return array_values(array_unique($out));
     }
 
     /**

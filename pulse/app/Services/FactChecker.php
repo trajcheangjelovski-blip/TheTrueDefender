@@ -195,6 +195,15 @@ class FactChecker
         critical an opening (headline, first two paragraphs) that does not say when it happened or presents it as new.
         NON-RESPONSES: flag as critical a sentence saying someone did not respond, declined to explain or did not
         clarify something unless a source says that party did not answer about that same thing.
+        MONEY FIGURES: check what each amount is (existing spending, new revenue, one-time or initial money, a total;
+        per year or in all; which year). Flag as critical two totals presented as "different" or conflicting without an
+        explanation of what each includes, amounts added together that have different purposes or periods, and a total
+        that contradicts the official source's figure when a packet gives it.
+        PEOPLE: flag as minor a person introduced without full name or without the title the sources give, and as
+        critical a person given a title or position the sources do not state.
+        POLITICAL LANGUAGE: flag as critical a loaded political characterization ("liberal wish list", "radical left",
+        "job-killing") written in our own voice or as an unquoted paraphrase; it may appear only as a named speaker's
+        exact words in quotation marks.
         EVENT LIFECYCLE: flag as critical a completed event described as ongoing, a result stated that no packet
         reports, and a preview whose scheduled event has passed; flag an ending that repeats the headline or opening.
         Set sensitive=true when the story involves deaths, injuries, minors, sexual crimes, or criminal

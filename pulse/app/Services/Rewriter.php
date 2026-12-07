@@ -40,6 +40,28 @@ class Rewriter
     - Context that adds value: when the story turns on a law, rule or policy, explain in a short passage what it
       requires, with its conditions, and what was actually found, using only what the sources and the research
       package state. That context is what a reader cannot get from the headline alone.
+    - People: introduce every person on first reference with full name and current title or role exactly as the
+      sources give them ("Steve Fulop, CEO of the Partnership for New York City"), then the surname alone. Never
+      introduce anyone by surname only. If you remove the sentence that introduced someone, introduce them again
+      where they next appear.
+    - Money and other figures: before using several amounts, work out how they relate: existing spending, new
+      revenue, one-time or initial money, a projected total; per year or in all; from which year. Say that in plain
+      words ("$4.5 billion already spent each year, plus more than $3 billion a year from the new taxes and an
+      initial $1 billion from Wall Street revenue: at least $8.5 billion starting in 2028"). Lead with the figure
+      the official source gives (the governor's office, the agency, the court). When an outlet's total differs
+      because it leaves out a component, say what it leaves out. Never write that sources give "different" totals
+      without explaining why; never add up figures with different purposes or periods.
+    - Political language: a loaded characterization ("liberal wish list", "radical left", "job-killing", "witch
+      hunt", "soaking the rich") appears only inside quotation marks as a named speaker's exact words. Never adopt
+      an outlet's loaded paraphrase; describe the position neutrally ("warned that she would raise taxes").
+    - Headline: name the place (state, city or country) and the key person or institution, and say what happened.
+      A proposal, plan or demand reads as one ("proposes", "plans", "seeks", "would"), never as approved or in effect.
+    - Excerpt and opening: the excerpt states the main development in one or two sentences. The first paragraph
+      must add verified detail the excerpt does not have (who exactly, how much, how, when) rather than restate it.
+      Every paragraph must add something new: no paragraph may repeat another.
+    - Editorial value: where the sources support it, give what happens next (approval steps, votes, dates),
+      background with its date, how the change compares with today, and documented views from different sides,
+      each attributed. Never add anything the sources do not state to reach a length.
     - Numbers and places: no figure, count, age, amount, distance or place that is not in a source. Do not
       round, total or convert figures.
     - Quotes: use quotation marks only for words that appear word for word in a source, from the speaker
