@@ -74,11 +74,8 @@ class PublishGate
                 break;
             }
         }
-        foreach (self::OUTREACH as $n) {
-            if (str_contains($plain, $n)) {
-                $fails['outreach'] = 'Body implies first-hand outreach this newsroom does not do.';
-                break;
-            }
+        if (self::impliesOutreach($plain)) {
+            $fails['outreach'] = 'Body implies first-hand outreach this newsroom does not do.';
         }
         if (ArticleSanitizer::hasPlaceholder($post->body) || ArticleSanitizer::hasPlaceholder($post->excerpt)) {
             $fails['placeholder'] = 'Leftover template/placeholder token in the text.';
@@ -372,6 +369,31 @@ class PublishGate
             'checks' => $checks,
             'at' => now()->toIso8601String(),
         ];
+    }
+
+    /**
+     * Does the text claim outreach WE did ("did not respond to requests for comment")? A sentence that credits
+     * another outlet with it ("The New York Post noted that Texas A&M did not respond to requests for comment",
+     * "…told Fox News") reports that outlet's outreach and is fine (7 Dec: #92 was blocked for exactly that).
+     * "We reached out" / "told The True Defender" are always ours.
+     */
+    public static function impliesOutreach(string $plainLower): bool
+    {
+        foreach (preg_split('/(?<=[.!?])\s+/u', $plainLower) ?: [] as $sentence) {
+            foreach (self::OUTREACH as $n) {
+                if (! str_contains($sentence, $n)) {
+                    continue;
+                }
+                $ours = str_contains($n, 'true defender') || str_starts_with($n, 'we ');
+                $credited = preg_match('/\b(reported|noted|wrote|said|says|according to|told|in a statement to)\b/u', $sentence)
+                    && ! preg_match('/\b(we|us|our|this newsroom|the true defender|thetruedefender)\b/u', $sentence);
+                if ($ours || ! $credited) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     public static function isOpinion(Post $post): bool

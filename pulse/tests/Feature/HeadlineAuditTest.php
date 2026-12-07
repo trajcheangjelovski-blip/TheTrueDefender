@@ -90,6 +90,13 @@ class HeadlineAuditTest extends TestCase
         $this->assertArrayHasKey('lead-missing', PublishGate::originality($post));
     }
 
+    public function test_outreach_credited_to_another_outlet_is_not_our_outreach(): void
+    {
+        $this->assertFalse(PublishGate::impliesOutreach('the new york post noted that texas a&m did not respond to requests for comment.'));
+        $this->assertTrue(PublishGate::impliesOutreach('texas a&m did not respond to requests for comment.'));
+        $this->assertTrue(PublishGate::impliesOutreach('we reached out to the university, which said nothing.'));
+    }
+
     public function test_a_fabricated_quotation_is_flagged(): void
     {
         $body = '<p>"I never wanted any medal for what we did," Begay said.</p>';
