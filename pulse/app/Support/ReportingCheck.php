@@ -131,13 +131,15 @@ class ReportingCheck
      * "more than", "about") allow the matching direction; anything else allows only rounding. Only parts that add up to
      * MORE than the stated total are an error: a sentence may name some parts in words ("the new tax revenue") or leave
      * one out, which can only make the real total larger. Asides in parentheses or between dashes are not parts.
-     * Returns the sentence.
+     * Correction and update notes quote the old figures and are not checked. Returns the sentence.
      */
     public static function arithmeticProblem(string $text): ?string
     {
+        $text = (string) preg_replace('#<p[^>]*class="[^"]*(?:correction-note|update-note)[^"]*"[^>]*>.*?</p>#is', '', $text);
         foreach (self::sentences(self::plain($text)) as $original) {
             $sentence = (string) preg_replace(['/\([^)]*\)/', '/\s?[—–]\s?[^—–]*[—–]\s?/u', '/\s--\s[^-]*\s--\s/'], ' ', $original);
-            if (! preg_match('/\b(?:total(?:ing|ling|s)?|(?:a|the) combined|combined (?:total|with)|altogether|adds? up to|bringing (?:it|the total) to)\b/i', $sentence, $kw, PREG_OFFSET_CAPTURE)) {
+            // "the $7.5 billion and $8.5 billion totals" names two totals; it does not add anything up.
+            if (! preg_match('/\b(?:total(?:ing|ling)?(?!s)|(?:a|the) combined|combined (?:total|with)|altogether|adds? up to|bringing (?:it|the total) to)\b/i', $sentence, $kw, PREG_OFFSET_CAPTURE)) {
                 continue;
             }
             $parts = self::money(substr($sentence, 0, $kw[0][1]), false);

@@ -131,6 +131,9 @@ class EditorialStandardsTest extends TestCase
         $this->assertNotNull(ReportingCheck::arithmeticProblem('Combined with $4.5 billion in existing spending and $3 billion in new taxes, the total would be $6 billion.'));
         // A total stated before its parts is not misread (#95: "a total of $7.5 billion, noting the $4.5 billion … and the $3 billion").
         $this->assertNull(ReportingCheck::arithmeticProblem('The Post reported a total of $7.5 billion, noting the $4.5 billion in existing spending and the $3 billion in tax increases.'));
+        // Naming two totals, or quoting old figures in a correction note, adds nothing up.
+        $this->assertNull(ReportingCheck::arithmeticProblem('An earlier version presented the $7.5 billion and $8.5 billion totals as conflicting without explaining the initial $1 billion.'));
+        $this->assertNull(ReportingCheck::arithmeticProblem('<p>Fine.</p><p class="correction-note"><em>An answer gave $3 billion, $1 billion and $4.5 billion, totaling $7.5 billion.</em></p>'));
         // A total with only one listed part is not arithmetic we can check.
         $this->assertNull(ReportingCheck::arithmeticProblem('The city spent $2 million on repairs, bringing the total to $9 million this year.'));
 
