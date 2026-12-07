@@ -86,6 +86,15 @@ class PostsSynthesize extends Command
         return $out;
     }
 
+    /** The best-scored queued "ready" story held only for wording, structure or length, not rescued before. */
+    private function rescueCandidate(): ?Post
+    {
+        return Post::where('status', 'draft')->whereNotNull('queued_at')->where('review_status', 'ready')
+            ->orderByDesc('editorial_score')->limit(20)->get()
+            ->first(fn ($p) => empty($p->research_package['rescue'])
+                && \App\Services\EditorialPipeline::rescuable(\App\Support\PublishGate::failures($p, $p->is_breaking ? \App\Services\BreakingPublisher::minSources() : null)));
+    }
+
     /** One story at a time: runs only when no other story step is using the AI. */
     public function handle(): int
     {
@@ -115,6 +124,15 @@ class PostsSynthesize extends Command
         $limit = max(1, (int) $this->option('limit'));
         $dry = (bool) $this->option('dry');
         $minSources = (int) Setting::get('min_sources_to_publish', 3);
+
+        // A finished, fact-checked story held only for wording or length gets ONE rescue round first: 2 AI calls
+        // to publish a story that already cost ~5, before starting a new one (EditorialPipeline::rescue).
+        if (! $dry && ($held = $this->rescueCandidate())) {
+            $why = app(\App\Services\EditorialPipeline::class)->rescue($held);
+            $this->info("  ↺ #{$held->id} rescue round: " . ($why ?? 'now passes the publish gate') . '  — ' . Str::limit($held->title, 40));
+
+            return self::SUCCESS;
+        }
 
         // Not yet researched — or held as "needs research" and due again (StorySynthesizer::retryDue:
         // a free re-check found a new source, or the AI failed last time; max 3 retries).

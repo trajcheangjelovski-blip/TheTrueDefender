@@ -375,9 +375,9 @@ EDITOR NOTE: " . $opts['note'] : ''),
                     $best = [$draft, $fc, $rank];
                 }
             }
-            // A person first named by surname only gets the research's full name in code (no AI).
-            if ($wording && ($named = \App\Support\EditorialStandards::fullNamesAtFirstMention((string) $draft['body'], $research))) {
-                $draft['body'] = $named;
+            // Problems code can fix from the article's own text and the research (WordingRepair; no AI).
+            if ($wording && ($repaired = \App\Support\WordingRepair::apply($draft, $wordingOf, $floor, $research))) {
+                $draft = $repaired;
                 $wording = $wordingOf($draft);
                 if (($rank = self::draftRank($draft, $fc, $wording, $floor)) <= $best[2]) {
                     $best = [$draft, $fc, $rank];
@@ -556,6 +556,153 @@ EDITOR NOTE: " . $opts['note'] : ''),
      * source preference, as [{name,url,title,published_at,accessed_at,tier,text}].
      */
     /** Add one run's AI usage to an article's running total (calls, tokens, cost, by stage, by model). */
+    /** Gate failures a writer pass cannot fix: not fact-checked, unverified claims, too few sources, too old. */
+    public const RESCUE_BLOCKERS = ['not-verified', 'unverified-claims', 'single-source', 'stale'];
+
+    /** May a held story with these publish-gate failures be rescued (wording, structure or length only)? */
+    public static function rescuable(array $fails): bool
+    {
+        return $fails !== [] && ! array_intersect(array_keys($fails), self::RESCUE_BLOCKERS)
+            && ! array_filter(array_keys($fails), fn ($k) => str_starts_with((string) $k, 'faq-'));
+    }
+
+    /** The post as it would be with this draft's headline, excerpt and body (for the publish rules; never saved). */
+    public static function draftProbe(Post $post, array $d): Post
+    {
+        $probe = clone $post;
+        $probe->title = filled($d['headline'] ?? null) ? $d['headline'] : $post->title;
+        $probe->excerpt = $d['excerpt'] ?? $post->excerpt;
+        $probe->body = $d['body'];
+
+        return $probe;
+    }
+
+    /**
+     * Code repairs (no AI) for a fact-checked "ready" story the publish gate holds for wording: the excerpt from a
+     * checked sentence, full names, named sources, a weak last paragraph dropped (WordingRepair). Saves and returns
+     * true when something was repaired. posts:promote-queued runs it before the gate.
+     */
+    public static function repairHeld(Post $post): bool
+    {
+        if ($post->review_status !== 'ready') {
+            return false;
+        }
+        $draft = ['headline' => (string) $post->title, 'excerpt' => (string) $post->excerpt, 'body' => (string) $post->body];
+        $wordingOf = fn (array $d) => PublishGate::originality(self::draftProbe($post, $d));
+        $wording = $wordingOf($draft);
+        if (! $wording) {
+            return false;
+        }
+        $research = is_array($post->research_package) ? $post->research_package : null;
+        $out = self::excerptFromBody($draft, $wording, $wordingOf) ?? $draft;
+        $floor = PublishGate::toleratedWords(PublishGate::minWords($post->story_type, (bool) $post->is_breaking));
+        $out = \App\Support\WordingRepair::apply($out, $wordingOf, $floor, $research) ?? $out;
+        if ($out['body'] === $draft['body'] && $out['excerpt'] === $draft['excerpt']) {
+            return false;
+        }
+        $fixed = array_keys(array_diff_key($wording, $wordingOf($out)));
+        $post->forceFill(['excerpt' => $out['excerpt'], 'body' => $out['body']])->saveQuietly();
+        \App\Support\EditorialLog::write("Repaired #{$post->id} in code (no AI): " . implode(', ', $fixed) . '.');
+
+        return true;
+    }
+
+    /**
+     * ONE rescue round for a fact-checked "ready" story the publish gate holds only for wording, structure or length
+     * (7 Dec: #105, #106, #112, #114, #115 and #116 were researched, written and checked - ~5 AI calls each - then held
+     * for good). Code repairs first; then one writer fix pass with the gate's findings and one fact-check. The new
+     * version replaces the old only if it is "ready" and passes the whole publish gate. Once per story
+     * (research_package.rescue). Returns null when the story now passes, else why not.
+     */
+    public function rescue(Post $post): ?string
+    {
+        $min = $post->is_breaking ? BreakingPublisher::minSources() : null;   // the same rule posts:promote-queued uses
+        $fails = PublishGate::failures($post, $min);
+        if (! empty($post->research_package['rescue'])) {
+            return 'rescue round already used';
+        }
+        // Marked first, whatever happens next: a story is never picked for a rescue twice.
+        $package = (array) $post->research_package;
+        $package['rescue'] = ['at' => now()->toIso8601String(), 'held_for' => array_keys($fails)];
+        $post->forceFill(['research_package' => $package])->saveQuietly();
+        if ($post->review_status !== 'ready' || ! self::rescuable($fails)) {
+            return 'not a rescue candidate';
+        }
+
+        if (self::repairHeld($post) && ! PublishGate::failures($post->refresh(), $min)) {
+            return null;   // code repairs were enough
+        }
+        $fails = PublishGate::failures($post, $min);
+        if (! self::rescuable($fails)) {
+            return 'rescue: ' . implode(', ', array_keys($fails)) . ' cannot be fixed by a rewrite';
+        }
+        $sources = $this->recordedSources($post);
+        if (! $sources) {
+            return 'rescue: no readable source text recorded on the story';
+        }
+
+        $research = ! empty($package['event']) ? $package : null;
+        $floor = PublishGate::minWords($post->story_type, (bool) $post->is_breaking);
+        $words = str_word_count(strip_tags((string) $post->body));
+        $feedback = '';
+        foreach ($fails as $key => $msg) {
+            $feedback .= $key === 'thin'
+                ? "- [MUST FIX — length] The article is {$words} words; it must be at least {$floor}. Develop it using ONLY material the "
+                    . 'sources and research above state: further verified details, official statements with exact attribution, the sequence of '
+                    . "events, background the sources establish. Never pad, repeat a point, speculate or add anything they do not state.\n"
+                : "- [MUST FIX — publishing rule] {$msg} Rewrite that part so the problem is gone entirely.\n";
+        }
+
+        $ai = new AiClient;
+        $fixed = $this->rewriter->writeArticle($ai, 'fix', [
+            'title' => (string) $post->title,
+            'sources' => $sources,
+            'draft' => (string) $post->body,
+            'excerpt' => (string) $post->excerpt,
+            'feedback' => trim($feedback) . "\nKeep every accurate fact, attribution and link already in the draft.",
+            'research' => $research,
+            'min_words' => $floor,
+        ]);
+        $keepUsage = fn () => $post->forceFill(['ai_usage' => self::addUsage($post->ai_usage, $ai->usage())])->saveQuietly();
+        if (! $fixed) {
+            $keepUsage();
+            \App\Support\EditorialLog::write("Rescue #{$post->id}: the writer produced nothing usable; story stays held.");
+
+            return 'rescue: the writer produced nothing usable';
+        }
+        $wordingOf = fn (array $d) => PublishGate::originality(self::draftProbe($post, $d));
+        $fixed = \App\Support\WordingRepair::apply($fixed, $wordingOf, $floor, $research) ?? $fixed;
+        $fc = $this->checker->check($ai, (string) $fixed['headline'], (string) $fixed['body'], $sources, null, false, $research, (string) ($fixed['excerpt'] ?? ''));
+
+        $probe = self::draftProbe($post, $fixed);
+        $probe->fact_check = $fc;
+        $probe->review_status = $fc['verdict'];
+        $left = PublishGate::failures($probe, $min);
+        if ($fc['verdict'] !== 'ready' || $left) {
+            $keepUsage();
+            $why = $fc['verdict'] !== 'ready' ? "the rewrite did not pass the fact-check ({$fc['verdict']})" : 'still held for ' . implode(', ', array_keys($left));
+            \App\Support\EditorialLog::write("Rescue #{$post->id}: {$why}; the earlier version stays (held).");
+
+            return "rescue: {$why}";
+        }
+
+        $post->forceFill([
+            'title' => $probe->title,
+            'excerpt' => $probe->excerpt,
+            'body' => $probe->body,
+            'faqs' => \App\Support\EditorialStandards::checkedFaqs($post->faqs, (string) $probe->body),
+            'sources' => $this->sourceRecords($sources, $fc),
+            'fact_check' => $fc,
+            'review_status' => 'ready',
+            'ai_usage' => self::addUsage($post->ai_usage, $ai->usage()),
+        ])->save();
+        $card = PublishGate::scorecard($post->refresh());
+        $post->forceFill(['fact_check' => ['scorecard' => $card] + (array) $post->fact_check])->saveQuietly();
+        \App\Support\EditorialLog::write("Rescue #{$post->id}: rewritten for " . implode(', ', array_keys($fails)) . ' — fact-check ready, publish gate pass.');
+
+        return null;
+    }
+
     public static function addUsage(?array $total, array $run): array
     {
         $t = (array) ($total ?? []);

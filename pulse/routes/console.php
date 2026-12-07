@@ -68,6 +68,10 @@ Schedule::command('posts:fix-drafts --reprocess-hours=3')->cron('2-59/5 * * * *'
 // video / no-text pages that have exhausted their retries.
 Schedule::command('posts:fix-drafts --reprocess-hours=0 --delete-hours=24')->dailyAt('00:00')->timezone(config('app.display_timezone'))->withoutOverlapping();
 
+// Why stories were held from publishing in the last 24 h, by rule, into the editorial log (23:55 NY):
+// the list of what to fix next so stories flow.
+Schedule::command('posts:hold-report --log')->dailyAt('23:55')->timezone(config('app.display_timezone'))->withoutOverlapping();
+
 // Web push: at most one notification per interval (default 2h), choosing the most
 // important recent story. Runs often but self-gates on push_interval_hours.
 Schedule::command('push:notify')->everyFifteenMinutes()->withoutOverlapping(10);

@@ -126,11 +126,9 @@ class PostsPromoteQueued extends Command
                 continue;
             }
 
-            // A "ready" story held only because a person is first named by surname only: fixed in code from the research.
-            if (! $dry && $post->review_status === 'ready'
-                && ($named = \App\Support\EditorialStandards::fullNamesAtFirstMention((string) $post->body, is_array($post->research_package) ? $post->research_package : null))) {
-                $post->forceFill(['body' => $named])->saveQuietly();
-                \App\Support\EditorialLog::write("Repaired #{$post->id}: full name at the first mention of a person (from the research).");
+            // A "ready" story held for wording code can fix (full names, named sources, excerpt, weak last paragraph).
+            if (! $dry) {
+                \App\Services\EditorialPipeline::repairHeld($post);
             }
 
             // Publish bar: researched (gpt-5.4), written from the research, independently
