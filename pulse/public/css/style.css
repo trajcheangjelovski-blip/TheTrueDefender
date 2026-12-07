@@ -2285,3 +2285,19 @@ img { max-width: 100%; display: block; }
 /* Correction notes (editorial policy) */
 .correction-note { margin-top: 18px; padding: 10px 14px; border-left: 3px solid var(--accent); background: var(--surface); font-size: .92rem; }
 .update-note { margin-top: 18px; padding: 10px 14px; border-left: 3px solid #3b82f6; background: var(--surface); font-size: .92rem; }
+
+/* Image cards: the text never climbs under the on-image logo (7 Dec 2026).
+   Headline max 3 lines, summary max 2 lines (hidden on phones), and the text
+   block stops 48px below the top edge, where the logo sits. */
+.story-content { max-height: calc(100% - 48px); overflow: hidden; justify-content: flex-end; }
+.feat-title, .ov-card .story-content h3 {
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.feat-main .story-content p {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+@media (max-width: 720px) {
+  .feat-main { min-height: 280px; }
+  .feat-main .story-content p { display: none; }
+  .feat-title { font-size: 1.15rem !important; line-height: 1.25; }
+}
