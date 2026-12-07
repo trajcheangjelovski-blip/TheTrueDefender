@@ -128,12 +128,13 @@ class PostsSynthesize extends Command
             ->limit(200)
             ->get()
             ->filter(fn ($p) => blank($p->web_researched_at) || \App\Services\StorySynthesizer::retryDue($p, 30));
-        // Urgent first, then each section's reserved daily slots, then best score (SectionTurn).
+        // Breaking first, then viral (90+) in section order, then score + section bonus (SectionTurn).
+        // A story whose section is inside its waiting time (SectionPace: World 3h, Story of Hope 6h
+        // since its last published post) is not written yet.
         $slugs = \App\Models\Category::pluck('slug', 'id');
-        $used = \App\Support\SectionTurn::usedToday();
-        $released = \App\Support\DailyCap::released();
-        $posts = $posts->sort(fn ($a, $b) => \App\Support\SectionTurn::key($slugs[$a->category_id] ?? null, (int) $a->editorial_score, (bool) $a->is_breaking, $used, $released)
-            <=> \App\Support\SectionTurn::key($slugs[$b->category_id] ?? null, (int) $b->editorial_score, (bool) $b->is_breaking, $used, $released))->values();
+        $key = fn ($p) => array_merge([$p->is_breaking ? 0 : 1], \App\Support\SectionTurn::key($slugs[$p->category_id] ?? null, (int) $p->editorial_score));
+        $posts = $posts->filter(fn ($p) => $p->is_breaking || \App\Support\SectionPace::blocked($slugs[$p->category_id] ?? null, (int) $p->editorial_score) === null)
+            ->sort(fn ($a, $b) => $key($a) <=> $key($b))->values();
         $posts = $this->slotCandidates($posts)->take($limit)->values();
 
         if ($posts->isEmpty()) {

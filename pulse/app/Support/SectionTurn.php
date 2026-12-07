@@ -2,62 +2,43 @@
 
 namespace App\Support;
 
-use App\Models\Setting;
-
 /**
- * Which section's story goes next (one story at a time), so the site is not all politics:
+ * Which story goes next (one story at a time), the same everywhere: picking a feed story,
+ * writing, and publishing.
  *
- *   1. URGENT: a story the AI screen called urgent, or scored at least `urgent_score`
- *      (default 90: viral / very important) goes first, from any section, politics included.
- *   2. RESERVED SLOTS: until `category_reserve_release` (default 20:00 New York), each section
- *      has daily reserved slots (`category_quotas`, e.g. politics 6, us-news 4, world 2,
- *      story-of-hope 1). The section furthest below its reserve (smallest share used) goes
- *      next with its best story; a story needs `reserve_min_score` (default 50) to use one.
- *   3. EVERYTHING ELSE: best score, the priority section (`priority_section`, politics)
- *      with a small bonus (`priority_section_points`, default 10).
+ *   1. VIRAL: a story scored at least `urgent_score` (default 90) goes first, in section
+ *      order Politics → US News → World → Story of Hope (the order of the section bonuses),
+ *      then by score. Example: politics 90 and world 90 → politics.
+ *   2. EVERYTHING ELSE: score (or the publish rank) + the section bonus (SectionPace:
+ *      Politics +6, US News +4, World +2, Story of Hope 0). Example: politics 80 and world
+ *      90 → world, which is viral; politics 82 and world 85 → 88 vs 87, politics.
  *
- * Before 6 Dec the priority section always went first, so a politics story scored 0 was
- * taken ahead of a 95-point urgent US story, and nearly only politics was published.
+ * A section inside its waiting time (SectionPace::blocked: World 3h, Story of Hope 6h)
+ * waits; callers filter those out. Until 7 Dec this filled daily reserved slots instead,
+ * which let World use its slots early in the day and then post nothing.
  */
 class SectionTurn
 {
-    /** Stories published today per section (regular news), for the reserves. */
-    public static function usedToday(): array
-    {
-        $out = [];
-        foreach (array_keys(DailyCap::sectionSlots()) as $slug) {
-            $out[$slug] = DailyCap::usedToday($slug);
-        }
-
-        return $out;
-    }
-
     public static function urgentScore(): int
     {
-        return (int) Setting::get('urgent_score', 90);
+        return SectionPace::viralScore();
     }
 
     /**
      * Sort key: compare keys with <=> and take the SMALLEST first.
      *
-     * @param  array<string,int>  $used  usedToday()
+     * @param  float|null  $rank  the publish rank (StoryRank) to use instead of the bare score
      * @return array<int,int|float>
      */
-    public static function key(?string $slug, int $score, bool $urgent, array $used, ?bool $released = null): array
+    public static function key(?string $slug, int $score, ?float $rank = null): array
     {
-        if ($urgent || $score >= self::urgentScore()) {
-            return [0, 0, -$score];
+        $bonus = SectionPace::bonus($slug);
+        $value = $rank ?? $score;
+
+        if (SectionPace::isViral($score)) {
+            return [0, -$bonus, -$value];
         }
 
-        $released ??= DailyCap::released();
-        $quota = (int) (DailyCap::sectionSlots()[(string) $slug] ?? 0);
-        $taken = (int) ($used[(string) $slug] ?? 0);
-        if (! $released && $quota > 0 && $taken < $quota && $score >= (int) Setting::get('reserve_min_score', 50)) {
-            return [1, round($taken / $quota, 3), -$score];
-        }
-
-        $bonus = $slug !== null && $slug === SectionPriority::slug() ? (int) Setting::get('priority_section_points', 10) : 0;
-
-        return [2, 0, -($score + $bonus)];
+        return [1, 0, -($value + $bonus)];
     }
 }

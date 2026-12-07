@@ -469,17 +469,25 @@ class IngestService
         [$start, $end] = \App\Support\DailyCap::window();
         $now = now($start->getTimezone());
         $inWindow = $now->gte($start->copy()->subMinutes(30)) && $now->lte($end);
-        // Urgent first, then each section's reserved daily slots, then best score (SectionTurn).
-        $used = \App\Support\SectionTurn::usedToday();
-        $released = \App\Support\DailyCap::released();
+        // Viral (90+) first in section order, then score + section bonus (SectionTurn). A section
+        // inside its waiting time (SectionPace: World 3h, Story of Hope 6h, counting a story of it
+        // still being written) waits; its stories stay scored until it may post again.
         $turn = fn ($r) => array_merge(
-            \App\Support\SectionTurn::key($r->source->category?->slug, (int) $r->editorial_score, ! empty($r->payload['urgent']), $used, $released),
+            \App\Support\SectionTurn::key($r->source->category?->slug, (int) $r->editorial_score),
             [-(self::payloadDate($r)?->timestamp ?? 0)],
         );
+        $waits = [];
+        $mayGo = function ($r) use (&$waits) {
+            $slug = $r->source->category?->slug;
+            $k = $slug . '|' . (int) \App\Support\SectionPace::isViral((int) $r->editorial_score);
+
+            return ($waits[$k] ??= (string) \App\Support\SectionPace::blocked($slug, (int) $r->editorial_score, countWriting: true)) === '';
+        };
 
         $best = IngestedItem::with('source.category')->where('status', 'scored')->get()
             ->filter(fn ($r) => $r->source && $r->source->is_active && is_array($r->payload) && filled($r->payload['link'] ?? null))
             ->filter(fn ($r) => $inWindow || ! empty($r->payload['urgent']))
+            ->filter($mayGo)
             ->sort(fn ($a, $b) => $turn($a) <=> $turn($b))
             ->first();
         if (! $best) {

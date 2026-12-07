@@ -78,26 +78,18 @@ class PostsPromoteQueued extends Command
         }
 
         // ── 3. Give each open slot to the BEST story, not the first ─────────────
-        // Section first: the one with the largest share of its daily slots still
-        // open (DailyCap::sectionSlots), so the day rotates Politics / US News /
-        // World / Story of Hope. Within it, App\Support\StoryRank:
+        // App\Support\SectionTurn: viral stories (90+) first, in section order Politics /
+        // US News / World / Story of Hope; then App\Support\StoryRank
         //   final score + coverage boost + verified bonus − age penalty
-        // (age measured from when the ORIGINAL outlet published). Each story must
-        // also clear its own section's score bar. Ranks are computed only for
-        // sorting — never stored on the model.
+        // (age measured from when the ORIGINAL outlet published) + the section bonus.
+        // Each story must also clear its own section's score bar, and a section inside
+        // its waiting time (SectionPace: World 3h, Story of Hope 6h) waits. Ranks are
+        // computed only for sorting — never stored on the model.
         $take = min($breakingOnly ? $remainingBreaking : $remaining, $perRun);
         $catSlugs = \App\Models\Category::pluck('slug', 'id');
-        $slots = \App\Support\DailyCap::sectionSlots();
-        $open = \App\Support\DailyCap::unfilledSlots();
         $bar = fn ($p) => \App\Support\DailyCap::scoreBar($catSlugs[$p->category_id] ?? null);
-        $rank = function ($p) use ($catSlugs, $slots, $open) {
-            $slug = $catSlugs[$p->category_id] ?? null;
-            $share = ($slots[$slug] ?? 0) > 0 ? ($open[$slug] ?? 0) / $slots[$slug] : 0;
-
-            $first = ($open[$slug] ?? 0) > 0 ? \App\Support\SectionPriority::bonus($p->category_id) * 10 : 0;
-
-            return $first + $share * 10000 + \App\Support\StoryRank::rank($p, $slug);
-        };
+        $order = fn ($p) => \App\Support\SectionTurn::key($catSlugs[$p->category_id] ?? null, (int) $p->editorial_score,
+            \App\Support\StoryRank::rank($p, $catSlugs[$p->category_id] ?? null));
 
         $pool = Post::where('status', 'draft')
             ->whereNotNull('queued_at')
@@ -107,7 +99,7 @@ class PostsPromoteQueued extends Command
             ->limit(120)
             ->get()
             ->filter(fn ($p) => (int) $p->editorial_score >= $bar($p))   // below its section's bar → keep waiting
-            ->sortByDesc($rank)
+            ->sort(fn ($a, $b) => $order($a) <=> $order($b))
             ->values();
 
         $promoted = 0;
@@ -121,6 +113,10 @@ class PostsPromoteQueued extends Command
             // World / Story of Hope / Opinion (breaking news may use any slot).
             if (\App\Support\DailyCap::remainingFor($catSlugs[$post->category_id] ?? null, (bool) $post->is_breaking) <= 0) {
                 $this->line("  wait #{$post->id} — its section's slots are used for today (others still open until the evening release)  " . Str::limit($post->title, 40));
+                continue;
+            }
+            if (! $post->is_breaking && ($wait = \App\Support\SectionPace::blocked($catSlugs[$post->category_id] ?? null, (int) $post->editorial_score))) {
+                $this->line("  wait #{$post->id} — {$wait}  " . Str::limit($post->title, 40));
                 continue;
             }
 

@@ -176,8 +176,8 @@ class StoryRankTest extends TestCase
         // World feed, but the writer files it under US News; US News bar is 65.
         $item = $this->ingest('world', [['score' => 70, 'urgent' => false, 'reason' => 'Ok.'], ['score' => 50, 'urgent' => false, 'reason' => 'Routine.']],
             ['category' => 'us-news']);
-        $this->assertStringContainsString('filling the World section', $this->scorePrompts[0]);
-        $this->assertStringContainsString('filling the US News section', $this->scorePrompts[1]);
+        $this->assertStringContainsString('choosing stories for its World section', $this->scorePrompts[0]);
+        $this->assertStringContainsString('choosing stories for its US News section', $this->scorePrompts[1]);
         $this->assertStringContainsString('Final score 50 is below the us-news bar (65)', $item->error);
         $this->assertNull(Post::findOrFail($item->post_id)->queued_at);              // never queued
     }

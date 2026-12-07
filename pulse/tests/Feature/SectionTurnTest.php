@@ -2,80 +2,127 @@
 
 namespace Tests\Feature;
 
-use App\Models\Setting;
+use App\Models\Category;
+use App\Models\Post;
+use App\Support\SectionPace;
 use App\Support\SectionTurn;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Tests\TestCase;
 
 /**
- * Not only politics: urgent stories first (politics included), then each section's
- * reserved daily slots, then best score. Before, politics always went first, so a
- * politics story scored 0 was taken ahead of a 95-point urgent US story.
+ * 7 Dec 2026: viral stories (90+) first in section order Politics → US News → World →
+ * Story of Hope; everything else by score + section bonus (6 / 4 / 2 / 0). World waits
+ * 3 hours and Story of Hope 6 hours between posts unless the story is viral; World may
+ * post 8 times a day and Story of Hope 4.
  */
 class SectionTurnTest extends TestCase
 {
     use RefreshDatabase;
 
+    /** @var array<string,Category> */
+    private array $cat = [];
+
     protected function setUp(): void
     {
         parent::setUp();
-        Setting::put('category_quotas', json_encode(['politics' => 6, 'us-news' => 4, 'world' => 2, 'story-of-hope' => 1]));
-        Setting::put('priority_section', 'politics');
+        foreach (['politics' => 'Politics', 'us-news' => 'US News', 'world' => 'World', 'story-of-hope' => 'Story of Hope'] as $slug => $name) {
+            $this->cat[$slug] = Category::create(['name' => $name, 'slug' => $slug]);
+        }
+        Carbon::setTestNow(Carbon::now('America/New_York')->startOfDay()->setTime(14, 0)->utc());
     }
 
-    /** @param array<int,array{0:string,1:int,2:bool}> $stories  [section, score, urgent] */
-    private function order(array $stories, array $used, bool $released = false): array
+    /** @param array<int,array{0:string,1:int}> $stories  [section, score] */
+    private function first(array $stories): string
     {
-        usort($stories, fn ($a, $b) => SectionTurn::key($a[0], $a[1], $a[2], $used, $released) <=> SectionTurn::key($b[0], $b[1], $b[2], $used, $released));
+        usort($stories, fn ($a, $b) => SectionTurn::key($a[0], $a[1]) <=> SectionTurn::key($b[0], $b[1]));
 
-        return array_map(fn ($s) => $s[0] . ':' . $s[1], $stories);
+        return $stories[0][0] . ':' . $stories[0][1];
     }
 
-    public function test_politics_no_longer_wins_on_its_section_alone(): void
+    private function story(string $slug, int $minutesAgo, string $status = 'published', array $extra = []): Post
     {
-        $order = $this->order([['politics', 68, false], ['us-news', 85, false], ['world', 70, false]], ['politics' => 0, 'us-news' => 0, 'world' => 0]);
-
-        $this->assertSame('us-news:85', $order[0], 'all reserves equally open: the best story goes first');
+        return Post::create(array_merge([
+            'title' => "{$slug} story " . uniqid(), 'slug' => "{$slug}-" . uniqid(), 'body' => '<p>Report.</p>',
+            'category_id' => $this->cat[$slug]->id, 'status' => $status,
+            'published_at' => $status === 'published' ? now()->subMinutes($minutesAgo) : null,
+            'push_notified_at' => now(), 'social_posted_at' => now(),
+        ], $extra));
     }
 
-    public function test_an_urgent_or_viral_story_goes_first_from_any_section(): void
+    public function test_viral_stories_go_first_in_section_order(): void
     {
-        $used = ['politics' => 6, 'us-news' => 0, 'world' => 0];   // politics' reserve already used today
-
-        $this->assertSame('politics:92', $this->order([['us-news', 80, false], ['politics', 92, false]], $used)[0], 'score 90+ counts as viral');
-        $this->assertSame('politics:70', $this->order([['us-news', 80, false], ['politics', 70, true]], $used)[0], 'the AI screen called it urgent');
+        $this->assertSame('politics:90', $this->first([['world', 90], ['politics', 90]]));
+        $this->assertSame('us-news:90', $this->first([['world', 95], ['us-news', 90]]), 'both viral: section order before score');
+        $this->assertSame('world:91', $this->first([['story-of-hope', 99], ['world', 91]]));
     }
 
-    public function test_the_section_furthest_below_its_reserve_goes_next(): void
+    public function test_a_viral_story_beats_a_non_viral_one_from_any_section(): void
     {
-        // Politics has 3 of 6 (half used), US News 1 of 4, World 0 of 2.
-        $used = ['politics' => 3, 'us-news' => 1, 'world' => 0, 'story-of-hope' => 0];
-        $order = $this->order([['politics', 88, false], ['us-news', 80, false], ['world', 60, false]], $used);
-
-        $this->assertSame(['world:60', 'us-news:80', 'politics:88'], $order);
+        $this->assertSame('world:90', $this->first([['politics', 80], ['world', 90]]));
+        $this->assertSame('story-of-hope:92', $this->first([['politics', 89], ['story-of-hope', 92]]));
     }
 
-    public function test_a_weak_story_does_not_fill_a_reserved_slot(): void
+    public function test_other_stories_rank_by_score_plus_section_bonus(): void
     {
-        $order = $this->order([['story-of-hope', 10, false], ['politics', 55, false]], ['politics' => 6, 'story-of-hope' => 0]);
-
-        $this->assertSame('politics:55', $order[0], 'a 10-point quiz does not take the Story of Hope slot');
+        $this->assertSame('politics:82', $this->first([['world', 85], ['politics', 82]]), '88 vs 87');
+        $this->assertSame('world:85', $this->first([['world', 85], ['politics', 80]]), '87 vs 86');
+        $this->assertSame('story-of-hope:76', $this->first([['us-news', 70], ['story-of-hope', 76]]), '74 vs 76');
     }
 
-    public function test_once_reserves_are_used_or_released_the_best_story_wins_with_a_small_politics_bonus(): void
+    public function test_world_waits_three_hours_and_story_of_hope_six(): void
     {
-        $full = ['politics' => 6, 'us-news' => 4, 'world' => 2, 'story-of-hope' => 1];
-        $this->assertSame('politics:75', $this->order([['us-news', 80, false], ['politics', 75, false]], $full)[0], '75 + 10 beats 80');
-        $this->assertSame('us-news:89', $this->order([['us-news', 89, false], ['politics', 75, false]], $full)[0]);
+        $this->story('world', 120);
+        $this->story('story-of-hope', 300);
 
-        // After the release time (20:00 New York) reserves no longer apply.
-        $this->assertSame('politics:75', $this->order([['world', 70, false], ['politics', 75, false]], ['politics' => 6, 'world' => 0], released: true)[0]);
+        $this->assertNotNull(SectionPace::blocked('world', 80));
+        $this->assertStringContainsString('3h', SectionPace::blocked('world', 80));
+        $this->assertNotNull(SectionPace::blocked('story-of-hope', 80));
+        $this->assertNull(SectionPace::blocked('politics', 60), 'politics may post any time');
+        $this->assertNull(SectionPace::blocked('us-news', 60));
+
+        Carbon::setTestNow(now()->addMinutes(61));   // World 3h 1m, Story of Hope 6h 1m
+        $this->assertNull(SectionPace::blocked('world', 80));
+        $this->assertNull(SectionPace::blocked('story-of-hope', 80));
     }
 
-    public function test_research_is_not_held_back_when_there_is_no_daily_cap(): void
+    public function test_a_viral_story_skips_the_wait_but_not_the_daily_maximum(): void
     {
-        $src = file_get_contents(dirname(__DIR__, 2) . '/app/Console/Commands/PostsSynthesize.php');
-        $this->assertStringContainsString('\App\Support\DailyCap::cap() <= 0', $src);
-        $this->assertStringContainsString('SectionTurn::key(', file_get_contents(dirname(__DIR__, 2) . '/app/Services/IngestService.php'));
+        $this->story('world', 30);
+        $this->assertNull(SectionPace::blocked('world', 90));
+
+        for ($i = 0; $i < 7; $i++) {
+            $this->story('world', 40 + $i);
+        }
+        $this->assertStringContainsString('8 posts today', SectionPace::blocked('world', 99));
+    }
+
+    public function test_a_story_being_written_counts_when_picking_but_not_when_publishing(): void
+    {
+        $this->story('world', 0, 'draft', ['queued_at' => now()->subMinutes(20), 'source_url' => 'https://example.com/a']);
+
+        $this->assertNotNull(SectionPace::blocked('world', 80, countWriting: true), 'no second World story while one is being written');
+        $this->assertNull(SectionPace::blocked('world', 80), 'two waiting drafts must not block each other');
+    }
+
+    public function test_settings_change_the_rules(): void
+    {
+        \App\Models\Setting::put('section_gap_hours', json_encode(['world' => 1]));
+        \App\Models\Setting::put('section_rank_bonus', json_encode(['world' => 20]));
+        $this->story('world', 70);
+
+        $this->assertNull(SectionPace::blocked('world', 60));
+        $this->assertSame(6.0, SectionPace::gapHours('story-of-hope'), 'unsaved sections keep their default');
+        $this->assertSame('world:75', $this->first([['politics', 85], ['world', 75]]), '95 vs 91');
+    }
+
+    public function test_every_step_uses_the_new_rules(): void
+    {
+        $root = dirname(__DIR__, 2);
+        $this->assertStringContainsString('SectionPace::blocked($slug, (int) $r->editorial_score, countWriting: true)', file_get_contents("{$root}/app/Services/IngestService.php"));
+        $this->assertStringContainsString('SectionPace::blocked(', file_get_contents("{$root}/app/Console/Commands/PostsSynthesize.php"));
+        $this->assertStringContainsString('SectionPace::blocked(', file_get_contents("{$root}/app/Console/Commands/PostsPromoteQueued.php"));
+        $this->assertStringContainsString('SectionPace::blocked(', file_get_contents("{$root}/app/Support/StoryPipeline.php"));
+        $this->assertStringContainsString('\App\Support\DailyCap::cap() <= 0', file_get_contents("{$root}/app/Console/Commands/PostsSynthesize.php"));
     }
 }

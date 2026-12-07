@@ -216,37 +216,46 @@ class Rewriter
 
     /**
      * Each section is scored on ITS OWN scale, so a strong World or Story of Hope
-     * story scores high instead of losing to US politics; DailyCap then gives each
-     * section its own daily slots and score bar (DailyCap::scoreBar).
+     * story scores high instead of losing to US politics; each section has its own
+     * score bar (DailyCap::scoreBar), waiting time and rank bonus (SectionPace).
      */
+    // 90-100 means VIRAL in every section: the story skips its section's waiting time and goes
+    // before all others (SectionPace / SectionTurn), so each rubric defines it strictly. Before
+    // 7 Dec the AI gave 90+ to 26% of politics and 35% of World stories (e.g. a feature on
+    // drone warfare in Africa scored 92). The bands keep each section's score bar
+    // (DailyCap::DEFAULT_BARS: politics/US 65, World 50, Story of Hope 45) at the same meaning.
     private const SECTION_RUBRICS = [
         'politics' => [
             'Politics',
-            "- 85-100: MAJOR US politics — Trump, the White House, Congress, elections, the DOJ and courts, immigration, major federal policy or legal rulings.\n"
-            . "- 65-84: solid political news a politically engaged reader would want today.\n"
-            . "- 40-64: routine or procedural political updates, minor races, small statements.\n"
+            "- 90-100 VIRAL (rare): a story every national outlet leads with today — a presidential decision of national consequence, a Supreme Court ruling in a major case, an election result, a top leader resigning, retiring, indicted or impeached, a government shutdown starting or ending, a major law passing.\n"
+            . "- 80-89: major political news — significant White House, Congress, court, DOJ or immigration actions with national impact; key nominations.\n"
+            . "- 65-79: solid political news a politically engaged reader would want today.\n"
+            . "- 40-64: routine or procedural updates, minor races, small statements, warnings and reactions.\n"
             . '- 0-39: partisan gossip, trivia, recycled commentary, or no real news.',
         ],
         'us-news' => [
             'US News',
-            "- 80-100: major US disasters, mass-casualty or major public-safety events, nationally significant developments.\n"
-            . "- 65-79: notable national news — major court cases and crimes of national interest, the economy, health, infrastructure.\n"
+            "- 90-100 VIRAL (rare): a national event every outlet leads with — a mass-casualty attack or shooting, a major disaster hitting a US city or region, a US military incident with deaths, a nationwide emergency or outage.\n"
+            . "- 80-89: major national news — big storms and disasters, military news, crimes and trials of national interest, major economy or health developments.\n"
+            . "- 65-79: notable national news readers would click.\n"
             . "- 40-64: local or routine items with limited reach.\n"
             . '- 0-39: celebrity gossip, trivia, thin blurbs, sports minutiae.',
         ],
         'world' => [
             'World',
-            "- 80-100: wars and military escalation, mass-casualty attacks, major disasters, coups, major elections or leadership changes, global crises — WHETHER OR NOT there is a US angle.\n"
-            . "- 60-79: significant international news — major unrest, diplomacy, important trials, regional crises. A clear US angle adds points.\n"
-            . "- 40-59: routine foreign news with limited wider significance.\n"
-            . '- 0-39: foreign local news, celebrity, trivia, or opinion pieces with no news.',
+            "- 90-100 VIRAL (rare): world-changing news every outlet leads with — a war starting or a major escalation, US forces in direct combat or strikes, the leader of a major country falling, killed or replaced, a catastrophe with hundreds dead.\n"
+            . "- 75-89: major international news — military escalation, coups, leadership crises, major elections, big disasters, global crises — WHETHER OR NOT there is a US angle.\n"
+            . "- 50-74: significant international news — unrest, diplomacy, important trials, regional crises, features on ongoing wars. A clear US angle adds points.\n"
+            . "- 30-49: routine foreign news with limited wider significance.\n"
+            . '- 0-29: foreign local news, celebrity, trivia, or opinion pieces with no news.',
         ],
         'story-of-hope' => [
             'Story of Hope',
-            "- 75-100: a genuine, verifiable uplifting story about real, named people or communities with a concrete positive outcome — rescues, generosity, recoveries, comebacks, community wins. American stories first.\n"
-            . "- 55-74: a good uplifting story with less detail, or from outside the US.\n"
-            . "- 30-54: soft feel-good filler, viral clips with little substance.\n"
-            . '- 0-29: lists, promotions, trivia — and ANY story about death, tragedy, crime or disaster, which is never a Story of Hope.',
+            "- 90-100 VIRAL (rare): an extraordinary uplifting story spreading nationwide — a heroic rescue, survival against the odds, a huge act of generosity — about real, named people.\n"
+            . "- 70-89: a genuine, verifiable uplifting story about real, named people or communities with a concrete positive outcome — rescues, generosity, recoveries, comebacks, community wins. American stories first.\n"
+            . "- 45-69: a good uplifting story with less detail, or from outside the US.\n"
+            . "- 25-44: soft feel-good filler, viral clips with little substance.\n"
+            . '- 0-24: lists, promotions, trivia — and ANY story about death, tragedy, crime or disaster, which is never a Story of Hope.',
         ],
     ];
 
@@ -254,13 +263,15 @@ class Rewriter
     {
         [$name, $rubric] = self::SECTION_RUBRICS[$section];
 
-        return "You are the managing editor of \"{$site}\", an independent American news outlet. Each section has its own "
-            . "daily slots, and you are filling the {$name} section today.\n\n"
-            . "Rate 0-100 how strongly THIS story deserves one of the {$name} section's slots today, judged against the "
+        return "You are the managing editor of \"{$site}\", an independent American news outlet, choosing stories for "
+            . "its {$name} section.\n\n"
+            . "Rate 0-100 how strongly THIS story deserves to run in the {$name} section now, judged against the "
             . "stories that section normally runs — do NOT mark a story down for not being US politics or not belonging "
             . "to another section.\n{$rubric}\n\n"
-            . "Also set \"urgent\": true ONLY for a genuinely breaking, time-sensitive MAJOR story (top US politics, a major "
-            . "disaster or attack, a war escalation) that must publish IMMEDIATELY. Urgent is rare.\n"
+            . "90 and above means VIRAL: the story jumps the queue ahead of everything else, so give it only to the rare story "
+            . "that would lead every major news site today — roughly 1 story in 15. If you are unsure between 89 and 90, choose 89.\n"
+            . "Also set \"urgent\": true ONLY when the story is viral (90+) AND breaking right now, so it must publish IMMEDIATELY. "
+            . "Urgent is rare.\n"
             . 'Be discerning and honest; do not inflate. Give a one-sentence reason (max 20 words).';
     }
 

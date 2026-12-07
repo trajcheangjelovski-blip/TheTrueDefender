@@ -132,9 +132,10 @@ class DailySlotsTest extends TestCase
         $writer->score('Firefighters save church', 'Rescue.', 'story-of-hope');
         $writer->score('Senate vote', 'Vote.', null);
 
-        $this->assertStringContainsString('filling the World section', $prompts[0]);
+        $this->assertStringContainsString('choosing stories for its World section', $prompts[0]);
+        $this->assertStringContainsString('90-100 VIRAL (rare)', $prompts[0]);
         $this->assertStringContainsString('WHETHER OR NOT there is a US angle', $prompts[0]);
-        $this->assertStringContainsString('filling the Story of Hope section', $prompts[1]);
+        $this->assertStringContainsString('choosing stories for its Story of Hope section', $prompts[1]);
         $this->assertStringContainsString('political first', $prompts[2]);   // unknown section → original rubric
     }
 
@@ -194,7 +195,7 @@ class DailySlotsTest extends TestCase
         ]);
     }
 
-    public function test_queue_rotates_sections_instead_of_always_taking_the_top_score(): void
+    public function test_queue_publishes_viral_first_and_world_waits_its_three_hours(): void
     {
         Setting::put('min_sources_to_publish', '2');
         Setting::put('min_publish_words', '100');
@@ -205,17 +206,24 @@ class DailySlotsTest extends TestCase
         $booster->shouldReceive('boost')->andReturn(90);
         $this->app->instance(SeoBooster::class, $booster);
 
+        $this->at(10, 45);
+        $this->published('world');                                           // World posted at 10:40
+        $this->at(12);
         $politicsA = $this->queued('politics', 95, 'alpha');
-        $politicsB = $this->queued('politics', 94, 'bravo');
-        $world = $this->queued('world', 60, 'charlie');
+        $politicsB = $this->queued('politics', 70, 'bravo');
+        $world = $this->queued('world', 80, 'charlie');
 
         $this->artisan('posts:promote-queued', ['--per-run' => 1])->assertSuccessful();
-        $this->assertSame('published', $politicsA->fresh()->status);          // tie on open share → best score
+        $this->assertSame('published', $politicsA->fresh()->status);          // viral goes first
 
-        $this->at(14);                                                        // past the pacing gap
+        $this->at(13, 30);                                                    // past the pacing gap, World still inside its 3h
         $this->artisan('posts:promote-queued', ['--per-run' => 1])->assertSuccessful();
-        $this->assertSame('published', $world->fresh()->status);              // World is emptier now
-        $this->assertSame('draft', $politicsB->fresh()->status);
+        $this->assertSame('published', $politicsB->fresh()->status);          // World (80) must wait, so politics goes
+        $this->assertSame('draft', $world->fresh()->status);
+
+        $this->at(15);                                                        // 4h since World's last post
+        $this->artisan('posts:promote-queued', ['--per-run' => 1])->assertSuccessful();
+        $this->assertSame('published', $world->fresh()->status);
     }
 
     public function test_settings_page_shows_and_saves_the_section_plan(): void
@@ -223,13 +231,21 @@ class DailySlotsTest extends TestCase
         $admin = \App\Models\User::factory()->create();
         $admin->assignRole(\Spatie\Permission\Models\Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']));
         $this->actingAs($admin)->get(ManageAiSettings::getUrl())->assertOk()
-            ->assertSee('Daily slots by section')->assertSee('Story of Hope — posts/day');
+            ->assertSee('Daily slots by section')->assertSee('Story of Hope — posts/day')
+            ->assertSee('Section pace & priority')->assertSee('World — hours between posts');
 
         Livewire::actingAs($admin)->test(ManageAiSettings::class)
             ->assertSet('data.category_quotas.world', 3)
             ->set('data.category_quotas.world', 4)
             ->set('data.section_score_bars.world', 55)
+            ->assertSet('data.section_gap_hours.world', 3)
+            ->set('data.section_gap_hours.world', 2)
+            ->set('data.section_rank_bonus.politics', 8)
             ->call('save');
+
+        $this->assertSame(2.0, \App\Support\SectionPace::gapHours('world'));
+        $this->assertSame(6.0, \App\Support\SectionPace::gapHours('story-of-hope'));
+        $this->assertSame(8, \App\Support\SectionPace::bonus('politics'));
 
         $this->assertSame(4, DailyCap::sectionSlots()['world']);
         $this->assertSame(55, DailyCap::scoreBar('world'));

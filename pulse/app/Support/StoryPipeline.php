@@ -205,6 +205,11 @@ class StoryPipeline
                 && PublishGate::failures($post, $post->is_breaking ? \App\Services\BreakingPublisher::minSources() : null) !== []) {
                 continue;
             }
+            // Its section is inside its waiting time (World 3h, Story of Hope 6h): it can't publish
+            // yet, so it must not hold up the next story either.
+            if (! $post->is_breaking && SectionPace::blocked($slugs[$post->category_id] ?? null, (int) $post->editorial_score) !== null) {
+                continue;
+            }
             if (DailyCap::remainingFor($slugs[$post->category_id] ?? null, (bool) $post->is_breaking) > 0) {
                 return $post;
             }

@@ -73,6 +73,11 @@ class ManageAiSettings extends Page implements HasForms
         'breaking_reserve_slots' => '2',
         'category_quotas' => \App\Support\DailyCap::DEFAULT_SLOTS,
         'section_score_bars' => \App\Support\DailyCap::DEFAULT_BARS,
+        // Section pace & priority (App\Support\SectionPace).
+        'urgent_score' => '90',
+        'section_gap_hours' => \App\Support\SectionPace::DEFAULT_GAPS,
+        'section_daily_max' => \App\Support\SectionPace::DEFAULT_MAX,
+        'section_rank_bonus' => \App\Support\SectionPace::DEFAULT_BONUS,
         'category_reserve_release' => '20:00',
         'opinion_daily_count' => '1',
         'min_sources_to_publish' => '3',
@@ -123,7 +128,7 @@ class ManageAiSettings extends Page implements HasForms
             $state[$key] = filter_var($state[$key], FILTER_VALIDATE_BOOL);
         }
         // Per-section maps are stored as JSON; the form edits one field per section.
-        foreach (['category_quotas', 'section_score_bars'] as $key) {
+        foreach (['category_quotas', 'section_score_bars', 'section_gap_hours', 'section_daily_max', 'section_rank_bonus'] as $key) {
             $saved = is_string($state[$key]) ? json_decode($state[$key], true) : $state[$key];
             $state[$key] = (is_array($saved) && $saved ? $saved : []) + self::KEYS[$key];
         }
@@ -259,9 +264,9 @@ class ManageAiSettings extends Page implements HasForms
                 ])->columns(2),
 
             Section::make('Daily slots by section')
-                ->description('Every section gets its own posts every day. Each section\'s stories are scored on that section\'s '
-                    . 'own scale and must reach its bar; the queue then fills the emptiest section first with its best fresh '
-                    . 'story. Slots still unused at the release time (section or breaking) open to the best story from any section.')
+                ->description('Each section\'s stories are scored on that section\'s own scale and must reach its bar. '
+                    . 'The posts/day slots and the release time apply only when a daily cap is set; with no cap, the order and '
+                    . 'pace come from "Section pace & priority" below.')
                 ->schema([
                     TextInput::make('category_quotas.politics')->label('Politics — posts/day')->numeric()->minValue(0)->maxValue(30),
                     TextInput::make('section_score_bars.politics')->label('Politics — score bar')->numeric()->minValue(0)->maxValue(100),
@@ -285,6 +290,27 @@ class ManageAiSettings extends Page implements HasForms
                         ->numeric()->minValue(0)->maxValue(5)->step(1)
                         ->helperText('Counted separately — never uses a news slot.'),
                 ])->columns(2),
+
+            Section::make('Section pace & priority')
+                ->description('Viral stories (scored at or above the viral score) go first, in the order of the section bonuses '
+                    . '(Politics, US News, World, Story of Hope); every other story is ranked by its score + its section bonus. '
+                    . 'A section with hours between posts publishes at most once per that many hours (viral stories skip the wait); '
+                    . 'the daily maximum applies to every story. 0 = no wait / no limit.')
+                ->schema([
+                    TextInput::make('urgent_score')->label('Viral score (goes first, skips the wait)')->numeric()->minValue(50)->maxValue(100)->step(1),
+                    TextInput::make('section_gap_hours.politics')->label('Politics — hours between posts')->numeric()->minValue(0)->maxValue(24),
+                    TextInput::make('section_daily_max.politics')->label('Politics — max posts/day')->numeric()->minValue(0)->maxValue(50),
+                    TextInput::make('section_rank_bonus.politics')->label('Politics — rank bonus')->numeric()->minValue(0)->maxValue(30),
+                    TextInput::make('section_gap_hours.us-news')->label('US News — hours between posts')->numeric()->minValue(0)->maxValue(24),
+                    TextInput::make('section_daily_max.us-news')->label('US News — max posts/day')->numeric()->minValue(0)->maxValue(50),
+                    TextInput::make('section_rank_bonus.us-news')->label('US News — rank bonus')->numeric()->minValue(0)->maxValue(30),
+                    TextInput::make('section_gap_hours.world')->label('World — hours between posts')->numeric()->minValue(0)->maxValue(24),
+                    TextInput::make('section_daily_max.world')->label('World — max posts/day')->numeric()->minValue(0)->maxValue(50),
+                    TextInput::make('section_rank_bonus.world')->label('World — rank bonus')->numeric()->minValue(0)->maxValue(30),
+                    TextInput::make('section_gap_hours.story-of-hope')->label('Story of Hope — hours between posts')->numeric()->minValue(0)->maxValue(24),
+                    TextInput::make('section_daily_max.story-of-hope')->label('Story of Hope — max posts/day')->numeric()->minValue(0)->maxValue(50),
+                    TextInput::make('section_rank_bonus.story-of-hope')->label('Story of Hope — rank bonus')->numeric()->minValue(0)->maxValue(30),
+                ])->columns(3),
 
             Section::make('Open-Web Research')
                 ->description('Let the AI search the open web for OTHER outlets covering a story and synthesize their '
