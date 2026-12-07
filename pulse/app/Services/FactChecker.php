@@ -28,7 +28,7 @@ class FactChecker
      * @param array<int,array{name?:string,url?:string,title?:?string,published_at?:?string,text:string}> $sources
      * @param string|null $asOf original publication date (for revisions of older articles)
      */
-    public function check(AiClient $ai, string $title, string $bodyHtml, array $sources, ?string $asOf = null, bool $opinion = false, ?array $research = null): array
+    public function check(AiClient $ai, string $title, string $bodyHtml, array $sources, ?string $asOf = null, bool $opinion = false, ?array $research = null, string $excerpt = ''): array
     {
         // Independent check on its OWN model (default gpt-5.4) — never the writer's.
         // An unavailable model holds the article; it is never "passed" by fallback.
@@ -246,6 +246,11 @@ class FactChecker
         $issues = array_merge($issues, \App\Support\NumberUnitCheck::findings($bodyHtml, $sources));
         $issues = array_merge($issues, \App\Support\FigureCheck::findings($bodyHtml, $research));
         $issues = array_merge($issues, \App\Support\PoliticalCheck::findings($bodyHtml, $research));
+        // The headline and excerpt are claims too: absolute terms ("last", "original", "only"…) and figures must
+        // match the sources and the body (HeadlineClaimCheck; 7 Dec, "Last Original Navajo Code Talker").
+        if (! $opinion) {
+            $issues = array_merge($issues, \App\Support\HeadlineClaimCheck::findings($title, $bodyHtml, $sources, $excerpt));
+        }
         // A "finding" with no real explanation (e.g. problem = "critical") is
         // malformed model output: keep it visible to the editor, but as minor —
         // a block must rest on a stated reason.

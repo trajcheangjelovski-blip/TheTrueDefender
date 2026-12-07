@@ -218,6 +218,10 @@ class PublishGate
         if ($found = ArticleSections::found($post->body, self::isOpinion($post))) {
             $fails['disabled-section'] = ArticleSections::message($found);
         }
+        if (! self::isOpinion($post) && ($lead = LeadCheck::missingLead((string) $post->body))) {
+            $fails['lead-missing'] = $lead . ' Open with a full lead paragraph that names who or what the story is about and the news. '
+                . 'Never delete the opening paragraph to fix another rule.';
+        }
         $sentences = self::sentences((string) $post->body);
         if ($sentences && self::echoesHeadline((string) $post->title, $sentences[0])) {
             $fails['headline-echo'] = 'First sentence restates the headline.';
@@ -316,6 +320,60 @@ class PublishGate
     ];
 
     /** Is this an Opinion-section piece (single-author argument, not news)? */
+    /**
+     * Editorial scorecard (no model calls): ten dimensions from the fact-check, the source rules and the
+     * publish rules. CRITICAL dimensions (facts, sources, freshness, headline, history) block publication
+     * whatever the overall score: a high score never overrides a critical factual error. Stored with the
+     * fact-check (fact_check.scorecard) and shown in the admin.
+     *
+     * @return array{score:int, blocked:bool, critical_failed:array<int,string>, failed:array<int,string>, checks:array<string,array{pass:?bool, critical:bool, note:string}>}
+     */
+    public static function scorecard(Post $post): array
+    {
+        $fc = (array) $post->fact_check;
+        $issues = collect($fc['issues'] ?? []);
+        $critical = $issues->where('severity', 'critical');
+        $fails = self::failures($post);
+        $wording = self::originality($post);
+        $words = str_word_count(strip_tags((string) $post->body));
+        $decision = (string) ($post->research_package['verification']['decision'] ?? '');
+        $headline = $critical->filter(fn ($i) => preg_match('/^The (headline|excerpt) (says|states)/', (string) ($i['problem'] ?? '')));
+        $history = $critical->filter(fn ($i) => preg_match('/\b(1[89]|20)\d\d\b/', (string) ($i['claim'] ?? '') . ' ' . ($i['problem'] ?? '')));
+        $c = fn (?bool $pass, bool $crit, string $note) => ['pass' => $pass, 'critical' => $crit, 'note' => $note];
+
+        $checks = [
+            'factual_accuracy' => $c(($fc['verdict'] ?? null) === 'ready' && $critical->isEmpty(), true,
+                'Fact-check ' . ($fc['verdict'] ?? 'not run') . ', ' . $critical->count() . ' critical, ' . (int) ($fc['claims_checked'] ?? 0) . ' claims checked.'),
+            'source_reliability' => $c($decision === 'verified' || str_starts_with($decision, 'approved_') || self::distinctSourceCount($post) >= 2, true,
+                ($decision ?: 'no source decision') . ', ' . self::distinctSourceCount($post) . ' distinct source(s).'),
+            'news_freshness' => $c(self::staleness($post) === null, true, self::staleness($post) ?? 'Event and source are current.'),
+            'headline_accuracy' => $c($headline->isEmpty(), true, $headline->isEmpty() ? 'Headline claims match the sources.' : (string) $headline->first()['problem']),
+            'historical_accuracy' => $c($history->isEmpty(), true, $history->isEmpty() ? 'No dated claim was found wrong.' : (string) $history->first()['problem']),
+            'originality' => $c(! array_intersect(array_keys($wording), ['headline-echo', 'near-duplicate-sentence']) && ! isset($fails['ai-tell']), false,
+                isset($fails['ai-tell']) ? $fails['ai-tell'] : 'Own wording, no copied structure flagged.'),
+            'writing_quality' => $c(! array_intersect(array_keys($wording), ['lead-missing', 'excerpt-repeats-lead', 'background-ending', 'unrelated-ending', 'ending-repeats-opening']), false,
+                $wording ? implode(' ', array_slice($wording, 0, 1)) : 'Lead, structure and ending pass.'),
+            'seo_quality' => $c($post->seo_score === null ? null : $post->seo_score >= 70, false, 'SEO score ' . ($post->seo_score ?? 'not analyzed') . '.'),
+            'adsense_quality' => $c(! array_intersect(array_keys($fails), ['thin', 'outreach', 'ai-tell', 'disabled-section', 'public-source-section']), false,
+                "{$words} words" . (array_intersect(array_keys($fails), ['thin', 'outreach']) ? '; ' . ($fails['thin'] ?? $fails['outreach']) : '; no thin-content or fabricated-outreach signal.')),
+            'reader_value' => $c($words >= 500 && (filled($post->takeaways) || filled($post->faqs) || substr_count((string) $post->body, '<h2') >= 2), false,
+                $words >= 500 ? 'Substantial, with ' . (filled($post->faqs) ? 'FAQs' : (filled($post->takeaways) ? 'takeaways' : 'sections')) . '.' : 'Short article.'),
+        ];
+
+        $rated = array_filter($checks, fn ($x) => $x['pass'] !== null);
+        $failed = array_keys(array_filter($checks, fn ($x) => $x['pass'] === false));
+        $criticalFailed = array_keys(array_filter($checks, fn ($x) => $x['pass'] === false && $x['critical']));
+
+        return [
+            'score' => $rated ? (int) round(100 * count(array_filter($rated, fn ($x) => $x['pass'])) / count($rated)) : 0,
+            'blocked' => (bool) $criticalFailed,
+            'critical_failed' => $criticalFailed,
+            'failed' => $failed,
+            'checks' => $checks,
+            'at' => now()->toIso8601String(),
+        ];
+    }
+
     public static function isOpinion(Post $post): bool
     {
         static $opinionId = null;

@@ -121,7 +121,7 @@ class PostsSynthesize extends Command
         $posts = Post::where('status', 'draft')
             ->whereNotNull('queued_at')
             ->whereNotNull('source_url')
-            ->where(fn ($q) => $q->whereNull('web_researched_at')->orWhere('review_status', 'needs_research'))
+            ->where(fn ($q) => $q->whereNull('web_researched_at')->orWhereIn('review_status', ['needs_research', 'needs_rewrite']))
             ->orderByDesc('editorial_score')
             ->orderByDesc('queued_at')
             ->limit(200)

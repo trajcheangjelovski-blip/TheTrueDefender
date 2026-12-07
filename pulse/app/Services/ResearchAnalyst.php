@@ -176,7 +176,10 @@ class ResearchAnalyst
         SYS;
         $system .= "\n" . \App\Support\NewsCalendar::block($now);
 
-        $user = "STORY WE FOUND: {$post->title}\nSOURCE: {$post->source_url}"
+        // The working title was written by our own first rewrite, not by a source: it may be wrong
+        // ("Last Original Navajo Code Talker", 7 Dec). Facts come from the packets only.
+        $user = "STORY WE FOUND (working title written by our system, NOT a source; it may contain errors, so take no fact, "
+            . "superlative or number from it): {$post->title}\nSOURCE: {$post->source_url}"
             . "\nSource published: " . ($sourcePub ? $sourcePub->format('Y-m-d g:i A T') : 'not stated')
             . "\nWe discovered it: " . $discovered->format('Y-m-d g:i A T')
             . SourcePacket::render($packets);

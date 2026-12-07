@@ -46,6 +46,27 @@ class LeadCheck
         return self::jaccard($excerpt, implode(' ', array_slice($leadSentences, 0, 2))) >= self::OVERALL_SIMILARITY;
     }
 
+    /**
+     * A missing lead, or null. The first paragraph must say who or what the story is about: a short fragment or one
+     * that opens with a pronoun ("He was roughly 101 years old.") means the lead was lost (7 Dec: a fix pass for
+     * "excerpt repeats lead" deleted the opening paragraph of #93 instead of changing the excerpt).
+     */
+    public static function missingLead(string $bodyHtml): ?string
+    {
+        $lead = self::firstParagraph($bodyHtml);
+        if ($lead === '') {
+            return 'The article has no opening paragraph.';
+        }
+        if (str_word_count($lead) < 8) {
+            return 'The opening paragraph is only a fragment ("' . mb_substr($lead, 0, 60) . '").';
+        }
+        if (preg_match('/^["\x{201C}]?(He|She|It|They|His|Her|Its|Their|Him|Them)\b/u', $lead)) {
+            return 'The opening paragraph starts with "' . strtok($lead, ' ') . '" without saying who or what the story is about.';
+        }
+
+        return null;
+    }
+
     /** A description of a weak, background-only ending, or null. */
     public static function backgroundEnding(string $bodyHtml): ?string
     {

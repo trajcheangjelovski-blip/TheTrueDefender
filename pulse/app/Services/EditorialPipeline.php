@@ -151,7 +151,22 @@ class EditorialPipeline
         } catch (\Throwable) {
         }
 
-        Log::info("Editorial pipeline #{$post->id}: {$fc['verdict']} ({$fc['critical']} critical, {$ai->usage()['calls']} AI calls)");
+        // Still failing after the one automatic rewrite (StorySynthesizer::fixableFactCheck): an editor decides.
+        // It is never published automatically, and it no longer waits silently until it expires.
+        if ($fc['verdict'] !== 'ready' && \Illuminate\Support\Facades\Cache::has("fc-retry:{$post->id}")) {
+            $pkg = (array) $post->research_package;
+            $top = collect($fc['issues'] ?? [])->where('severity', 'critical')->pluck('problem')->take(2)->implode(' ');
+            $pkg['hold_reason'] = 'Fact-check still failed after one automatic rewrite: ' . ($top ?: $fc['verdict']);
+            $post->forceFill(['review_status' => 'manual_review', 'research_package' => $pkg])->save();
+        }
+        // Editorial scorecard (deterministic): stored with the fact-check and logged. A critical failure
+        // blocks publication whatever the overall score (PublishGate::scorecard).
+        $card = PublishGate::scorecard($post->refresh());
+        $post->forceFill(['fact_check' => ['scorecard' => $card] + (array) $post->fact_check])->saveQuietly();
+
+        Log::info("Editorial pipeline #{$post->id}: {$post->review_status} ({$fc['critical']} critical, {$ai->usage()['calls']} AI calls) · scorecard "
+            . "{$card['score']}/100" . ($card['blocked'] ? ' BLOCKED: ' . implode(', ', $card['critical_failed']) : '')
+            . ($card['failed'] ? ' · failed: ' . implode(', ', $card['failed']) : ''));
 
         // Verified but still under the floor (breaking or regular): ONE expand pass
         // from the story's own verified sources, re-checked; the longer version is
@@ -300,7 +315,7 @@ EDITOR NOTE: " . $opts['note'] : ''),
      */
     private function checkAndFix(AiClient $ai, array $draft, array $sources, ?string $asOf, ?Post $post = null, ?array $research = null): array
     {
-        $fc = $this->checker->check($ai, $draft['headline'], $draft['body'], $sources, $asOf, false, $research);
+        $fc = $this->checker->check($ai, $draft['headline'], $draft['body'], $sources, $asOf, false, $research, (string) ($draft['excerpt'] ?? ''));
         $floor = $post ? PublishGate::minWords($draft['story_type'] ?? null, (bool) $post->is_breaking) : 0;
         $wordingOf = function (array $d) use ($post): array {
             $probe = new Post(['title' => $d['headline'], 'body' => $d['body'], 'excerpt' => $d['excerpt'] ?? null]);
@@ -364,7 +379,7 @@ EDITOR NOTE: " . $opts['note'] : ''),
             $fixed['corrections'] = $draft['corrections'];            // keep the revision's correction list
             $fixed['change_summary'] = $draft['change_summary'];      // the reader-facing summary of the revision
             $draft = $fixed;
-            $fc = $this->checker->check($ai, $draft['headline'], $draft['body'], $sources, $asOf, false, $research);
+            $fc = $this->checker->check($ai, $draft['headline'], $draft['body'], $sources, $asOf, false, $research, (string) ($draft['excerpt'] ?? ''));
 
             $rank = self::draftRank($draft, $fc, $wordingOf($draft), $floor);
             if ($rank <= $best[2]) {
@@ -389,7 +404,7 @@ EDITOR NOTE: " . $opts['note'] : ''),
             // than the article's words). The trimmed article is accepted only if an independent
             // re-check now passes it.
             $trial = ['body' => $cut['body']] + $draft;
-            $again = $this->checker->check($ai, $trial['headline'], $trial['body'], $sources, $asOf, false, $research);
+            $again = $this->checker->check($ai, $trial['headline'], $trial['body'], $sources, $asOf, false, $research, (string) ($trial['excerpt'] ?? ''));
             if ($again['verdict'] === 'ready') {
                 $again['auto_removed'] = $cut['removed'];
                 $again['summary'] = trim(($again['summary'] ?? '') . ' Sentences the fact-check could not verify were removed (' . count($cut['removed']) . ').');

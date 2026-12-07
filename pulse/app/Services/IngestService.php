@@ -209,6 +209,15 @@ class IngestService
                     $catList,
                 );
 
+                // The first rewrite's headline may not add an absolute claim ("last", "original", "only"…) that the
+                // source's own headline and text do not state; then the source's headline is kept (7 Dec: CBS said
+                // "leaving one surviving member"; the rewrite said "Last of Original Navajo Code Talkers").
+                if (filled($rewritten['title'] ?? null) && ($bad = \App\Support\HeadlineClaimCheck::unsupportedAbsolutes(
+                    (string) $rewritten['title'], $item['title'] . ' ' . ($item['full_text'] ?? $item['summary'] ?? '')))) {
+                    Log::warning("Ingest: rewritten headline \"{$rewritten['title']}\" adds \"" . implode('", "', $bad) . "\"; kept the source headline.");
+                    $rewritten['title'] = $item['title'];
+                }
+
                 $urgent = (bool) ($screen['urgent'] ?? false) || (bool) ($rewritten['is_breaking'] ?? false);
 
                 // Quality gate: only substantial articles go live. The floor is the

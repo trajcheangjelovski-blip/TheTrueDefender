@@ -273,6 +273,10 @@ class PostResource extends Resource
             $lines[] = 'Free source checks: ' . (int) ($state['checks'] ?? 0) . '/' . count(\App\Support\SourcePolicy::recheckMinutes())
                 . ($next ? ' · next ' . $next->copy()->setTimezone('America/New_York')->format('g:i A') . ' ET' : ' · done');
         }
+        if ($card = ($r->fact_check['scorecard'] ?? null)) {
+            $lines[] = 'Editorial scorecard: ' . ($card['score'] ?? '?') . '/100' . (! empty($card['blocked']) ? ' · BLOCKED (' . implode(', ', $card['critical_failed']) . ')' : '')
+                . (! empty($card['failed']) && empty($card['blocked']) ? ' · weak: ' . implode(', ', $card['failed']) : '');
+        }
         if ($last = \App\Models\EditorialOverride::where('post_id', $r->id)->latest('id')->first()) {
             $lines[] = 'Last editor action: ' . $last->action . ' (' . $last->created_at->format('M j, g:i A') . ')';
         }

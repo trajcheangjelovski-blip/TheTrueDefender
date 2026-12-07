@@ -74,7 +74,7 @@ class FactCheckFixTest extends TestCase
                 $this->assertSame('fix', $mode);
                 $expectFix($brief['feedback']);
                 return true;
-            })->andReturn(['body' => '<p>Draft near Farragut Square.</p>'] + $this->draft());
+            })->andReturn(['body' => '<p>Police closed several streets near Farragut Square on Tuesday after a suspicious package was reported.</p>'] + $this->draft());
         } else {
             $writer->shouldNotReceive('writeArticle');
         }

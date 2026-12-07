@@ -39,7 +39,7 @@ class StorySynthesizer
      */
     public static function retryDue(Post $post, int $afterMinutes): bool
     {
-        if ($post->review_status !== 'needs_research' || ! $post->web_researched_at
+        if (! in_array($post->review_status, ['needs_research', 'needs_rewrite'], true) || ! $post->web_researched_at
             || (int) Cache::get("re-research:{$post->id}", 0) >= self::MAX_RETRIES) {
             return false;
         }
@@ -62,7 +62,7 @@ class StorySynthesizer
     public static function fixableFactCheck(Post $post): bool
     {
         $fc = (array) $post->fact_check;
-        if ($post->review_status !== 'needs_research' || ($fc['verdict'] ?? null) !== 'needs_research'
+        if (! in_array($post->review_status, ['needs_research', 'needs_rewrite'], true) || ! in_array($fc['verdict'] ?? null, ['needs_research', 'needs_rewrite'], true)
             || filled($post->research_package['hold_reason'] ?? null) || (int) ($fc['claims_checked'] ?? 0) === 0) {
             return false;
         }

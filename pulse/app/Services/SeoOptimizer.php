@@ -130,6 +130,13 @@ class SeoOptimizer
             if ($suggestion === '') {
                 continue;
             }
+            // The SEO model suggested "Thomas Begay: Last Navajo Code Talker Dies" (7 Dec): a meta title or
+            // description may not add a superlative ("last", "first", "only"…) the article itself does not state.
+            if ($model instanceof Post && $field !== 'focus_keyword'
+                && ($bad = \App\Support\HeadlineClaimCheck::unsupportedAbsolutes($suggestion, $model->title . ' ' . strip_tags((string) $model->body)))) {
+                \Illuminate\Support\Facades\Log::warning("SEO suggestion for post {$model->id} rejected ({$field}): unsupported \"" . implode('", "', $bad) . '"');
+                continue;
+            }
             if ($overwrite || blank($model->{$field})) {
                 if ($model->{$field} !== $suggestion) {
                     $model->{$field} = $suggestion;
