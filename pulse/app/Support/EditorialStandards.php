@@ -97,7 +97,10 @@ class EditorialStandards
             foreach (preg_split('~\s*(?:/|;|\),)\s*~', trim((string) $string)) ?: [] as $segment) {
                 $segment = trim($segment);
                 $re = '/(?<![\p{L}-])((?:' . self::NAME_WORD . '\.?\s+){0,4}' . self::NAME_WORD . ')(?![\p{L}])(\s+[A-Z][a-z]+)?/u';
-                if ($segment === '' || ! preg_match_all($re, preg_replace('/\s+[A-Z]\.(?=\s)/', '', $segment), $all, PREG_SET_ORDER)) {
+                // The name is outside the parentheses; inside is the role (7 Dec, #115: "Ivy (Spagis's wife and co-founder of
+                // Cats of San Bernardino)" made "San Bernardino" a person who was never introduced).
+                $nameText = preg_replace('/\([^)]*\)?/', ' ', $segment);
+                if ($segment === '' || ! preg_match_all($re, preg_replace('/\s+[A-Z]\.(?=\s)/', '', $nameText), $all, PREG_SET_ORDER)) {
                     continue;
                 }
                 $words = null;
@@ -133,12 +136,65 @@ class EditorialStandards
                 $last = end($words);
                 $key = $first . ' ' . $last;
                 if (! isset($out[$key]) || (! $out[$key]['titles'] && $titles)) {
-                    $out[$key] = ['first' => $first, 'last' => $last, 'full' => $key, 'titles' => array_values(array_unique($titles)), 'source' => trim((string) $string)];
+                    $out[$key] = ['first' => $first, 'last' => $last, 'full' => $key, 'name' => implode(' ', $words),
+                        'titles' => array_values(array_unique($titles)), 'source' => trim((string) $string)];
                 }
             }
         }
 
         return array_values($out);
+    }
+
+    /**
+     * Code repair (no AI) for a person first mentioned by surname only: that first mention outside quotation marks
+     * gets the full name the research gives ("Khamenei's studies" -> "Mojtaba Khamenei's studies"). The local writer
+     * often fails to make this fix (7 Dec, #116: fact-checked "ready", then held for it). Returns the new HTML only when
+     * it leaves fewer person-intro problems, else null.
+     */
+    public static function fullNamesAtFirstMention(string $bodyHtml, ?array $research): ?string
+    {
+        $problems = self::personIntroProblems($bodyHtml, $research);
+        if (! $problems) {
+            return null;
+        }
+        $html = $bodyHtml;
+        $surnames = array_count_values(array_column(self::people($research), 'last'));
+        foreach (self::people($research) as $p) {
+            $flag = 'The first mention of "' . $p['last'] . '" gives only the surname.';
+            if ($surnames[$p['last']] > 1 || ! array_filter($problems, fn ($m) => str_starts_with($m, $flag))) {
+                continue;
+            }
+            if (($pos = self::firstUnquotedMention($html, $p['last'])) !== null) {
+                $html = substr_replace($html, $p['name'] ?? $p['full'], $pos, strlen($p['last']));
+            }
+        }
+
+        return $html !== $bodyHtml && count(self::personIntroProblems($html, $research)) < count($problems) ? $html : null;
+    }
+
+    /** Byte offset of the first mention of $word in the HTML that is neither inside a tag nor inside quotation marks. */
+    private static function firstUnquotedMention(string $html, string $word): ?int
+    {
+        if (! preg_match_all('/(?<![\p{L}-])' . preg_quote($word, '/') . '(?![\p{L}])/u', $html, $m, PREG_OFFSET_CAPTURE)) {
+            return null;
+        }
+        foreach ($m[0] as [, $pos]) {
+            $before = substr($html, 0, $pos);
+            $lt = strrpos($before, '<');
+            $gt = strrpos($before, '>');
+            if ($lt !== false && ($gt === false || $lt > $gt)) {
+                continue;   // inside a tag (an attribute or a link URL)
+            }
+            $start = strrpos($before, '<p');
+            $para = html_entity_decode(strip_tags(substr($before, $start === false ? 0 : $start)), ENT_QUOTES | ENT_HTML5);
+            if (substr_count($para, '“') > substr_count($para, '”') || substr_count($para, '"') % 2 === 1) {
+                continue;   // a speaker's words
+            }
+
+            return $pos;
+        }
+
+        return null;
     }
 
     /**

@@ -187,4 +187,32 @@ class EditorialStandardsTest extends TestCase
         $this->assertArrayHasKey('loaded-language', $fails);
         $this->assertArrayHasKey('person-intro', $fails);
     }
+
+    public function test_a_place_inside_a_role_in_parentheses_is_not_a_person(): void
+    {
+        // 7 Dec, #115: "San Bernardino" was read as a person from "Ivy (Spagis's wife and co-founder of Cats of San Bernardino)".
+        $research = ['event' => ['who' => ['Jaina Spagis (Co-founder, Cats of San Bernardino)', "Ivy (Spagis's wife and co-founder of Cats of San Bernardino)"]]];
+        $this->assertSame(['Jaina Spagis'], array_column(EditorialStandards::people($research), 'full'));
+        $problems = EditorialStandards::personIntroProblems('<p>Jaina Spagis, co-founder of Cats of San Bernardino, was honored in San Bernardino on Sunday.</p>', $research);
+        $this->assertSame([], $problems);
+    }
+
+    public function test_a_surname_only_first_mention_is_repaired_with_the_full_name_outside_quotes(): void
+    {
+        // 7 Dec, #116: fact-checked "ready", held because the body first said "Khamenei's studies".
+        $research = ['event' => ['who' => ['Mojtaba Khamenei (Supreme Leader of Iran)']]];
+        $body = '<p>"Khamenei has the backing," a cleric said.</p><p>The clerics cited <a href="https://x.test/khamenei">Khamenei\'s studies</a> and his selection as supreme leader.</p>'
+            . '<p>Khamenei has not appeared in public.</p>';
+        $this->assertNotSame([], EditorialStandards::personIntroProblems($body, $research));
+
+        $fixed = EditorialStandards::fullNamesAtFirstMention($body, $research);
+        $this->assertNotNull($fixed);
+        $this->assertStringContainsString('"Khamenei has the backing,"', $fixed, 'a quotation is never changed');
+        $this->assertStringContainsString('href="https://x.test/khamenei"', $fixed, 'a link URL is never changed');
+        $this->assertStringContainsString("Mojtaba Khamenei's studies", $fixed);
+        $this->assertStringContainsString('<p>Khamenei has not appeared', $fixed, 'only the first mention gets the full name');
+        $this->assertSame([], EditorialStandards::personIntroProblems($fixed, $research));
+        $this->assertNull(EditorialStandards::fullNamesAtFirstMention($fixed, $research), 'nothing left to repair');
+    }
+
 }

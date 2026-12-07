@@ -375,6 +375,14 @@ EDITOR NOTE: " . $opts['note'] : ''),
                     $best = [$draft, $fc, $rank];
                 }
             }
+            // A person first named by surname only gets the research's full name in code (no AI).
+            if ($wording && ($named = \App\Support\EditorialStandards::fullNamesAtFirstMention((string) $draft['body'], $research))) {
+                $draft['body'] = $named;
+                $wording = $wordingOf($draft);
+                if (($rank = self::draftRank($draft, $fc, $wording, $floor)) <= $best[2]) {
+                    $best = [$draft, $fc, $rank];
+                }
+            }
             // Verified with no publishing-rule problem: done. Minor findings never block, and
             // rewriting for them (often "this is supported, no error") only cost time and words.
             if ($fc['verdict'] === 'ready' && ! $wording) {
