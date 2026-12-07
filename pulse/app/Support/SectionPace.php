@@ -10,8 +10,12 @@ use App\Models\Setting;
  * Per-section pace and priority (7 Dec 2026; replaces ranking by daily reserved slots, which let
  * World use its slots in the early morning and then stay silent all day):
  *
- *   section_gap_hours   World 3, Story of Hope 6: minimum hours between two posts of the
- *                       section (0 = any time: Politics, US News). Viral stories skip it.
+ *   section_gap_hours   World 3, Story of Hope 5: the section's rhythm - one post every N hours
+ *                       (0 = any time: Politics, US News). Never sooner (viral stories excepted),
+ *                       and once N hours have passed the section is DUE: its best story goes
+ *                       before every non-viral story of the other sections (7 Dec: the wait
+ *                       alone left World and Story of Hope empty, as Politics/US News always
+ *                       outranked them).
  *   section_daily_max   World 8, Story of Hope 4: most posts per New York day (0 = no limit).
  *                       Applies to viral stories too.
  *   section_rank_bonus  Politics 6, US News 4, World 2, Story of Hope 0: points added to a
@@ -23,7 +27,7 @@ use App\Models\Setting;
  */
 class SectionPace
 {
-    public const DEFAULT_GAPS = ['politics' => 0, 'us-news' => 0, 'world' => 3, 'story-of-hope' => 6];
+    public const DEFAULT_GAPS = ['politics' => 0, 'us-news' => 0, 'world' => 3, 'story-of-hope' => 5];
 
     public const DEFAULT_MAX = ['politics' => 0, 'us-news' => 0, 'world' => 8, 'story-of-hope' => 4];
 
@@ -115,6 +119,17 @@ class SectionPace
         }
 
         return null;
+    }
+
+    /**
+     * Is it this section's turn? A section with a rhythm (gap hours > 0) is due once its gap has passed
+     * since its last post (with $countWriting, also since it last started a story still being written or
+     * waiting to publish) and it is under its daily maximum. Politics and US News (gap 0) are never "due":
+     * they post any time on score.
+     */
+    public static function due(?string $slug, bool $countWriting = false): bool
+    {
+        return $slug !== null && $slug !== '' && self::gapHours($slug) > 0 && self::blocked($slug, 0, $countWriting) === null;
     }
 
     /** @return array<string,mixed> saved per-section values over the defaults */

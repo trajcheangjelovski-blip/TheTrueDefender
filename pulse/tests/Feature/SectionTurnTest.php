@@ -70,10 +70,10 @@ class SectionTurnTest extends TestCase
         $this->assertSame('story-of-hope:76', $this->first([['us-news', 70], ['story-of-hope', 76]]), '74 vs 76');
     }
 
-    public function test_world_waits_three_hours_and_story_of_hope_six(): void
+    public function test_world_waits_three_hours_and_story_of_hope_five(): void
     {
         $this->story('world', 120);
-        $this->story('story-of-hope', 300);
+        $this->story('story-of-hope', 240);
 
         $this->assertNotNull(SectionPace::blocked('world', 80));
         $this->assertStringContainsString('3h', SectionPace::blocked('world', 80));
@@ -81,7 +81,7 @@ class SectionTurnTest extends TestCase
         $this->assertNull(SectionPace::blocked('politics', 60), 'politics may post any time');
         $this->assertNull(SectionPace::blocked('us-news', 60));
 
-        Carbon::setTestNow(now()->addMinutes(61));   // World 3h 1m, Story of Hope 6h 1m
+        Carbon::setTestNow(now()->addMinutes(61));   // World 3h 1m, Story of Hope 5h 1m
         $this->assertNull(SectionPace::blocked('world', 80));
         $this->assertNull(SectionPace::blocked('story-of-hope', 80));
     }
@@ -112,7 +112,7 @@ class SectionTurnTest extends TestCase
         $this->story('world', 70);
 
         $this->assertNull(SectionPace::blocked('world', 60));
-        $this->assertSame(6.0, SectionPace::gapHours('story-of-hope'), 'unsaved sections keep their default');
+        $this->assertSame(5.0, SectionPace::gapHours('story-of-hope'), 'unsaved sections keep their default');
         $this->assertSame('world:75', $this->first([['politics', 85], ['world', 75]]), '95 vs 91');
     }
 
@@ -122,7 +122,38 @@ class SectionTurnTest extends TestCase
         $this->assertStringContainsString('SectionPace::blocked($slug, (int) $r->editorial_score, countWriting: true)', file_get_contents("{$root}/app/Services/IngestService.php"));
         $this->assertStringContainsString('SectionPace::blocked(', file_get_contents("{$root}/app/Console/Commands/PostsSynthesize.php"));
         $this->assertStringContainsString('SectionPace::blocked(', file_get_contents("{$root}/app/Console/Commands/PostsPromoteQueued.php"));
+        foreach (['app/Services/IngestService.php', 'app/Console/Commands/PostsSynthesize.php', 'app/Console/Commands/PostsPromoteQueued.php'] as $f) {
+            $this->assertStringContainsString('SectionPace::due(', file_get_contents("{$root}/{$f}"), "{$f} gives a due section its turn");
+        }
         $this->assertStringContainsString('SectionPace::blocked(', file_get_contents("{$root}/app/Support/StoryPipeline.php"));
         $this->assertStringContainsString('\App\Support\DailyCap::cap() <= 0', file_get_contents("{$root}/app/Console/Commands/PostsSynthesize.php"));
     }
+
+    public function test_a_due_section_goes_before_higher_scored_politics_and_us_news(): void
+    {
+        // 7 Dec: World and Story of Hope stayed empty - the wait only held them back, and Politics / US News
+        // (bonus 6 / 4) always outranked them. Once its hours have passed, a section is due and goes next.
+        $this->story('world', 200);            // 3h 20m ago: due
+        $this->story('story-of-hope', 120);    // 2h ago: waiting
+        $this->assertTrue(SectionPace::due('world'));
+        $this->assertFalse(SectionPace::due('story-of-hope'));
+        $this->assertFalse(SectionPace::due('politics'), 'politics posts any time on score; it is never "due"');
+
+        $key = fn ($slug, $score) => SectionTurn::key($slug, $score, null, SectionPace::due($slug));
+        $stories = [['politics', 88], ['us-news', 85], ['world', 60]];
+        usort($stories, fn ($a, $b) => $key(...$a) <=> $key(...$b));
+        $this->assertSame('world', $stories[0][0]);
+        $this->assertSame('politics:91', $this->first([['politics', 91], ['world', 60]]), 'a viral story still goes first');
+    }
+
+    public function test_a_section_with_no_post_today_is_due_and_its_daily_maximum_ends_that(): void
+    {
+        $this->assertTrue(SectionPace::due('story-of-hope'), 'never posted: due now');
+        $this->story('world', 400, 'draft', ['queued_at' => now()->subMinutes(30), 'source_url' => 'https://example.com/w']);
+        $this->assertFalse(SectionPace::due('world', countWriting: true), 'a World story is already being written');
+        \App\Models\Setting::put('section_daily_max', json_encode(['story-of-hope' => 1]));
+        $this->story('story-of-hope', 400);
+        $this->assertFalse(SectionPace::due('story-of-hope'), 'daily maximum reached');
+    }
+
 }

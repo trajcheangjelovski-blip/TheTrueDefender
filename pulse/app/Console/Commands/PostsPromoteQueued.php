@@ -83,13 +83,19 @@ class PostsPromoteQueued extends Command
         //   final score + coverage boost + verified bonus − age penalty
         // (age measured from when the ORIGINAL outlet published) + the section bonus.
         // Each story must also clear its own section's score bar, and a section inside
-        // its waiting time (SectionPace: World 3h, Story of Hope 6h) waits. Ranks are
+        // its waiting time (SectionPace: World 3h, Story of Hope 5h) waits, and a DUE section
+        // (its hours have passed) goes before non-viral stories of other sections. Ranks are
         // computed only for sorting — never stored on the model.
         $take = min($breakingOnly ? $remainingBreaking : $remaining, $perRun);
         $catSlugs = \App\Models\Category::pluck('slug', 'id');
         $bar = fn ($p) => \App\Support\DailyCap::scoreBar($catSlugs[$p->category_id] ?? null);
-        $order = fn ($p) => \App\Support\SectionTurn::key($catSlugs[$p->category_id] ?? null, (int) $p->editorial_score,
-            \App\Support\StoryRank::rank($p, $catSlugs[$p->category_id] ?? null));
+        $due = [];
+        $order = function ($p) use ($catSlugs, &$due) {
+            $slug = $catSlugs[$p->category_id] ?? null;
+
+            return \App\Support\SectionTurn::key($slug, (int) $p->editorial_score, \App\Support\StoryRank::rank($p, $slug),
+                $due[(string) $slug] ??= \App\Support\SectionPace::due($slug));
+        };
 
         $pool = Post::where('status', 'draft')
             ->whereNotNull('queued_at')

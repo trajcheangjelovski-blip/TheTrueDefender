@@ -187,4 +187,23 @@ class FixLoopTest extends TestCase
         $this->assertStringContainsString('CURRENT EXCERPT', $user);
         $this->assertStringContainsString('The excerpt that repeats the lead.', $user);
     }
+
+
+    public function test_a_checked_story_that_only_breaks_a_wording_rule_gets_one_more_pass(): void
+    {
+        // 7 Dec: #112 was fact-checked "ready" but held for the stock phrase "according to reports" after the one
+        // fix pass, so its research and checks were wasted. One more pass is allowed for wording alone.
+        Setting::put('max_fix_passes', '1');
+        $body = $this->draft()['body'];
+        $start = $this->draft(['body' => str_replace('officials said.', 'according to reports.', $body)]);
+        $clean = $this->draft(['body' => str_replace('officials said.', 'Army officials said.', $body)]);
+
+        [$draft, $fc] = $this->runLoop($start,
+            [$this->fc('needs_rewrite', [$this->critical('on Saturday afternoon')]), $this->fc('ready'), $this->fc('ready')],
+            [$start, $clean]);
+
+        $this->assertSame('ready', $fc['verdict']);
+        $this->assertStringNotContainsString('according to reports', $draft['body']);
+    }
+
 }

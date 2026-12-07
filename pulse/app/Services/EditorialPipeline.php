@@ -365,7 +365,7 @@ EDITOR NOTE: " . $opts['note'] : ''),
         // the article shrinking under the word floor); then the next pass starts again from the best.
         $best = [$draft, $fc, self::draftRank($draft, $fc, $wordingOf($draft), $floor)];
 
-        for ($pass = 1, $max = self::maxFixPasses(); $pass <= $max; $pass++) {
+        for ($pass = 1, $max = self::maxFixPasses(); $pass <= $max + 1; $pass++) {
             $wording = $wordingOf($draft);
             // A wording rule about the excerpt alone is fixed in code from the article's own checked sentences.
             if ($wording && ($swapped = self::excerptFromBody($draft, $wording, $wordingOf))) {
@@ -378,6 +378,12 @@ EDITOR NOTE: " . $opts['note'] : ''),
             // Verified with no publishing-rule problem: done. Minor findings never block, and
             // rewriting for them (often "this is supported, no error") only cost time and words.
             if ($fc['verdict'] === 'ready' && ! $wording) {
+                break;
+            }
+            // Fix passes used up. A story the fact-check has passed that only breaks a publishing (wording)
+            // rule gets ONE more pass: otherwise all its research and checks were spent on a story that can
+            // never publish (7 Dec: #105, #106, #112 - "ready" but held for a stock phrase or a repeated lead).
+            if ($pass > $max && ! ($max > 0 && $fc['verdict'] === 'ready' && $wording)) {
                 break;
             }
             // needs_research is fixable ONLY when the sole problem is claims the

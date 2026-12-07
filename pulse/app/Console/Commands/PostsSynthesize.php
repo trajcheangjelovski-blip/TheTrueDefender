@@ -128,10 +128,16 @@ class PostsSynthesize extends Command
             ->get()
             ->filter(fn ($p) => blank($p->web_researched_at) || \App\Services\StorySynthesizer::retryDue($p, 30));
         // Breaking first, then viral (90+) in section order, then score + section bonus (SectionTurn).
-        // A story whose section is inside its waiting time (SectionPace: World 3h, Story of Hope 6h
-        // since its last published post) is not written yet.
+        // A story whose section is inside its waiting time (SectionPace: World 3h, Story of Hope 5h
+        // since its last published post) is not written yet; a DUE section's story is written first.
         $slugs = \App\Models\Category::pluck('slug', 'id');
-        $key = fn ($p) => array_merge([$p->is_breaking ? 0 : 1], \App\Support\SectionTurn::key($slugs[$p->category_id] ?? null, (int) $p->editorial_score));
+        $due = [];
+        $key = function ($p) use ($slugs, &$due) {
+            $slug = $slugs[$p->category_id] ?? null;
+
+            return array_merge([$p->is_breaking ? 0 : 1], \App\Support\SectionTurn::key($slug, (int) $p->editorial_score, null,
+                $due[(string) $slug] ??= \App\Support\SectionPace::due($slug)));
+        };
         $posts = $posts->filter(fn ($p) => $p->is_breaking || \App\Support\SectionPace::blocked($slugs[$p->category_id] ?? null, (int) $p->editorial_score) === null)
             ->sort(fn ($a, $b) => $key($a) <=> $key($b))->values();
         $posts = $this->slotCandidates($posts)->take($limit)->values();

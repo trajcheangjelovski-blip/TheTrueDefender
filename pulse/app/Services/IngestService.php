@@ -490,13 +490,19 @@ class IngestService
         [$start, $end] = \App\Support\DailyCap::window();
         $now = now($start->getTimezone());
         $inWindow = $now->gte($start->copy()->subMinutes(30)) && $now->lte($end);
-        // Viral (90+) first in section order, then score + section bonus (SectionTurn). A section
-        // inside its waiting time (SectionPace: World 3h, Story of Hope 6h, counting a story of it
-        // still being written) waits; its stories stay scored until it may post again.
-        $turn = fn ($r) => array_merge(
-            \App\Support\SectionTurn::key($r->source->category?->slug, (int) $r->editorial_score),
-            [-(self::payloadDate($r)?->timestamp ?? 0)],
-        );
+        // Viral (90+) first in section order, then a DUE section (World 3h, Story of Hope 5h since its
+        // last post or story in progress), then score + section bonus (SectionTurn). A section inside its
+        // waiting time (counting a story of it still being written) waits; its stories stay scored.
+        $due = [];
+        $turn = function ($r) use (&$due) {
+            $slug = $r->source->category?->slug;
+
+            return array_merge(
+                \App\Support\SectionTurn::key($slug, (int) $r->editorial_score, null,
+                    $due[(string) $slug] ??= \App\Support\SectionPace::due($slug, countWriting: true)),
+                [-(self::payloadDate($r)?->timestamp ?? 0)],
+            );
+        };
         $waits = [];
         $mayGo = function ($r) use (&$waits) {
             $slug = $r->source->category?->slug;

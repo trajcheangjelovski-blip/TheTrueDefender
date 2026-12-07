@@ -245,7 +245,7 @@ class DailySlotsTest extends TestCase
             ->call('save');
 
         $this->assertSame(2.0, \App\Support\SectionPace::gapHours('world'));
-        $this->assertSame(6.0, \App\Support\SectionPace::gapHours('story-of-hope'));
+        $this->assertSame(5.0, \App\Support\SectionPace::gapHours('story-of-hope'));
         $this->assertSame(8, \App\Support\SectionPace::bonus('politics'));
 
         $this->assertSame(4, DailyCap::sectionSlots()['world']);
