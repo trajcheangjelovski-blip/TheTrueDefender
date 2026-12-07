@@ -451,6 +451,11 @@ class Rewriter
         }
         // One source (SourcePolicy): attribute everything to it, never imply other outlets confirmed it.
         $user .= \App\Support\SourcePolicy::writerNote($brief['single_source'] ?? null);
+        // A rewrite after the fact-check held an earlier version: avoid each of its findings.
+        if (filled($brief['previous_findings'] ?? null)) {
+            $user .= "\n\nAN EARLIER VERSION OF THIS ARTICLE FAILED THE INDEPENDENT FACT-CHECK. Do not repeat any of these "
+                . "mistakes; apply each fix:\n" . $brief['previous_findings'];
+        }
         // Research-backed length: the publication floor, met with VERIFIED material
         // (confirmed facts, quotes, chronology, dated background from the research),
         // never padding. If the evidence can't support it, say so instead.

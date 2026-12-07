@@ -140,6 +140,27 @@ class SourcePolicyTest extends TestCase
         $this->assertSame($body, SourcePolicy::nameOutlet($body, []), 'no known outlet: unchanged');
     }
 
+    public function test_a_fact_check_hold_with_fixable_mistakes_gets_one_rewrite(): void
+    {
+        $fc = ['verdict' => 'needs_research', 'claims_checked' => 40, 'critical' => 0, 'unverified' => [],
+            'issues' => [['claim' => 'NPR reported he was roughly 101', 'problem' => 'wrong outlet', 'severity' => 'minor', 'fix' => 'Attribute the age to CBS News.']]];
+        $post = $this->story('https://www.cbsnews.com/a', ['review_status' => 'needs_research', 'fact_check' => $fc,
+            'web_researched_at' => now()->subMinutes(5), 'research_package' => ['verification' => ['decision' => 'verified']]]);
+
+        $this->assertTrue(StorySynthesizer::retryDue($post, 30), 'rewritten at once, no new source needed');
+        $this->assertStringContainsString('Attribute the age to CBS News.', StorySynthesizer::previousFindings($post));
+        StorySynthesizer::noteRetry($post);
+        $this->assertFalse(StorySynthesizer::retryDue($post, 30), 'only once');
+
+        $unfixable = $fc;
+        $unfixable['issues'][] = ['claim' => 'x', 'problem' => 'wrong event', 'severity' => 'critical', 'fix' => ''];
+        $this->assertFalse(StorySynthesizer::retryDue($this->story('https://www.cbsnews.com/b', ['review_status' => 'needs_research',
+            'fact_check' => $unfixable, 'web_researched_at' => now()->subMinutes(5)]), 30), 'a critical error with no fix is not retried');
+        $this->assertFalse(StorySynthesizer::retryDue($this->story('https://www.cbsnews.com/c', ['review_status' => 'needs_research',
+            'fact_check' => $fc, 'web_researched_at' => now()->subMinutes(5), 'research_package' => ['hold_reason' => 'No source establishes when the event happened.']]), 30),
+            'held by the research, not the fact-check');
+    }
+
     public function test_same_story_matching(): void
     {
         $this->assertTrue(SourcePolicy::sameStory('Thomas Begay, last of original Navajo Code Talkers, dies at 101', 'Navajo Code Talker Thomas Begay dies at 101'));

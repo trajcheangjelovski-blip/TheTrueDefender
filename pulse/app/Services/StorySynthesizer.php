@@ -32,7 +32,9 @@ class StorySynthesizer
      * minutes of AI time) only when there is a reason to expect a different result, at most
      * MAX_RETRIES times:
      *  - a free re-check (posts:reverify, a web search, no AI) found a new independent source; or
-     *  - the hold was an AI failure (a crash or a failed research call), after $afterMinutes.
+     *  - the hold was an AI failure (a crash or a failed research call), after $afterMinutes; or
+     *  - the fact-check held the written article only for FIXABLE mistakes (no critical error without a
+     *    fix): ONE fresh rewrite that is given those findings (fixableFactCheck; 7 Dec, #93 was lost so).
      * Before 7 Dec every held story was re-run every 30 minutes even when nothing had changed.
      */
     public static function retryDue(Post $post, int $afterMinutes): bool
@@ -44,14 +46,48 @@ class StorySynthesizer
         if (\App\Support\SourcePolicy::newSourceFound($post)) {
             return true;
         }
+        if (self::fixableFactCheck($post) && ! Cache::has("fc-retry:{$post->id}")) {
+            return true;
+        }
         $aiFailed = (int) Cache::get("story-crash:{$post->id}", 0) >= 2
             || str_starts_with((string) ($post->research_package['hold_reason'] ?? ''), 'research stage failed');
 
         return $aiFailed && $post->web_researched_at->lte(now()->subMinutes($afterMinutes));
     }
 
+    /**
+     * Did the fact-check (not the research or the source rules) hold this written draft, and only for
+     * mistakes a rewrite can fix: claims checked, no critical error without a fix?
+     */
+    public static function fixableFactCheck(Post $post): bool
+    {
+        $fc = (array) $post->fact_check;
+        if ($post->review_status !== 'needs_research' || ($fc['verdict'] ?? null) !== 'needs_research'
+            || filled($post->research_package['hold_reason'] ?? null) || (int) ($fc['claims_checked'] ?? 0) === 0) {
+            return false;
+        }
+        $unfixable = array_filter((array) ($fc['issues'] ?? []),
+            fn ($i) => ($i['severity'] ?? '') === 'critical' && blank(trim((string) ($i['fix'] ?? ''))));
+
+        return $unfixable === [];
+    }
+
+    /** The findings of the fact-check that held this draft, for the rewrite ('' when there are none). */
+    public static function previousFindings(Post $post): string
+    {
+        if (! self::fixableFactCheck($post)) {
+            return '';
+        }
+        $fc = (array) $post->fact_check;
+
+        return \Illuminate\Support\Str::limit(trim(FactChecker::feedback($fc) . "\n" . FactChecker::unverifiedFeedback($fc)), 3000);
+    }
+
     public static function noteRetry(Post $post): void
     {
+        if (self::fixableFactCheck($post)) {
+            Cache::put("fc-retry:{$post->id}", 1, now()->addDays(2));   // one fact-check rewrite per story
+        }
         Cache::put("re-research:{$post->id}", (int) Cache::get("re-research:{$post->id}", 0) + 1, now()->addDay());
     }
 
