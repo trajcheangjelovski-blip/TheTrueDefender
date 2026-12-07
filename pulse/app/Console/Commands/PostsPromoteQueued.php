@@ -127,6 +127,9 @@ class PostsPromoteQueued extends Command
             $fails = \App\Support\PublishGate::failures($post, $post->is_breaking ? \App\Services\BreakingPublisher::minSources() : null);
             if (! $fails && ! $dry) {
                 $fails = \App\Support\FinalCheck::failures($post);
+                // A story the final check holds must not keep the one-story-at-a-time pipeline waiting.
+                $hold = \App\Support\StoryPipeline::finalHoldKey($post->id);
+                $fails ? \Illuminate\Support\Facades\Cache::put($hold, array_keys($fails), now()->addHours(6)) : \Illuminate\Support\Facades\Cache::forget($hold);
             }
             $via = 'researched + fact-checked';
             if ($fails) {

@@ -178,6 +178,12 @@ class StoryPipeline
      * A queued story that will be researched/written next, or a ready story
      * waiting to publish, in a section that still has a slot today.
      */
+    /** Cache key marking a ready story the final check held (set by posts:promote-queued). */
+    public static function finalHoldKey(int $postId): string
+    {
+        return "final-check-held:{$postId}";
+    }
+
     public static function storyInProgress(): ?Post
     {
         [$start, $end] = DailyCap::window();
@@ -203,6 +209,12 @@ class StoryPipeline
             // published by waiting, so it must not hold up the next story (one did for 3 hours on 6 Dec).
             if ($post->review_status === 'ready'
                 && PublishGate::failures($post, $post->is_breaking ? \App\Services\BreakingPublisher::minSources() : null) !== []) {
+                continue;
+            }
+            // Same for one the final check held at its last promotion attempt (7 Dec: #99, "research could not
+            // establish the event", held every new story for 3 hours). posts:promote-queued sets the mark and
+            // keeps re-checking it; a story that later passes is published as usual.
+            if ($post->review_status === 'ready' && Cache::has(self::finalHoldKey($post->id))) {
                 continue;
             }
             // Its section is inside its waiting time (World 3h, Story of Hope 6h): it can't publish
