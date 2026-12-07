@@ -8,7 +8,7 @@ use Illuminate\Support\Str;
 
 /**
  * Why stories were held from publishing, by rule (8 Dec): read from the editorial log's "Held #N from publishing
- * (rules)" lines. Each story counts once per rule. The rules at the top are what to fix next so stories flow.
+ * (rules)" lines. Each story counts once per rule; stories not written yet ("not checked") are left out. The rules at the top are what to fix next so stories flow.
  *
  *   php artisan posts:hold-report              # last 24 hours
  *   php artisan posts:hold-report --hours=72
@@ -37,6 +37,9 @@ class PostsHoldReport extends Command
                 }
                 if (\Illuminate\Support\Carbon::parse($m[1])->lt($since)) {
                     continue;
+                }
+                if (str_contains($line, "status: not checked")) {
+                    continue;   // a story still waiting to be written, not a problem
                 }
                 foreach (array_map('trim', explode(',', $m[3])) as $rule) {
                     $rule = preg_replace('/-\d+$/', '', $rule);   // person-intro-1 → person-intro
