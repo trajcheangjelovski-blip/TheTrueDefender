@@ -132,6 +132,8 @@ class PostsPromoteQueued extends Command
             if ($fails) {
                 $blocked++;
                 $this->line("  skip #{$post->id} — " . implode('; ', array_values($fails)) . '  ' . Str::limit($post->title, 40));
+                \App\Support\EditorialLog::onChange("gate:{$post->id}", implode('|', array_keys($fails)),
+                    "Held #{$post->id} from publishing (" . implode(', ', array_keys($fails)) . '): ' . implode(' ', array_values($fails)) . " — {$post->title}");
                 continue;
             }
 
@@ -148,6 +150,7 @@ class PostsPromoteQueued extends Command
 
             $this->info("  promoted #{$post->id} {$why}  " . Str::limit($post->title, 50));
             \Illuminate\Support\Facades\Log::info("Promoted #{$post->id} {$why}: {$post->title}");
+            \App\Support\EditorialLog::write("Promoted #{$post->id} {$why}: publish gate pass — {$post->title}");
             $promoted++;
         }
 

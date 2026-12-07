@@ -133,7 +133,7 @@ class EditorialPipeline
         $finalBody = \App\Support\SourcePolicy::nameOutlet($draft['body'], $verification);
         // FAQs date from the first quick rewrite at ingest; keep only answers the checked body supports.
         if ($dropped = \App\Support\EditorialStandards::faqProblems(array_values((array) $post->faqs), $finalBody)) {
-            Log::info("Editorial pipeline #{$post->id}: dropped " . count($dropped) . ' FAQ(s): ' . implode(' ', $dropped));
+            \App\Support\EditorialLog::write("Editorial pipeline #{$post->id}: dropped " . count($dropped) . ' FAQ(s): ' . implode(' ', $dropped));
         }
         $post->forceFill([
             'title' => $draft['headline'] ?: $post->title,      // slug was set at ingest and does not change
@@ -170,7 +170,7 @@ class EditorialPipeline
         $card = PublishGate::scorecard($post->refresh());
         $post->forceFill(['fact_check' => ['scorecard' => $card] + (array) $post->fact_check])->saveQuietly();
 
-        Log::info("Editorial pipeline #{$post->id}: {$post->review_status} ({$fc['critical']} critical, {$ai->usage()['calls']} AI calls) · scorecard "
+        \App\Support\EditorialLog::write("Editorial pipeline #{$post->id}: {$post->review_status} ({$fc['critical']} critical, {$ai->usage()['calls']} AI calls) · scorecard "
             . "{$card['score']}/100" . ($card['blocked'] ? ' BLOCKED: ' . implode(', ', $card['critical_failed']) : '')
             . ($card['failed'] ? ' · failed: ' . implode(', ', $card['failed']) : '')
             . (($gate = array_keys(PublishGate::failures($post))) ? ' · publish gate: ' . implode(', ', $gate) : ' · publish gate: pass'));
@@ -182,7 +182,7 @@ class EditorialPipeline
         if ($fc['verdict'] === 'ready' && str_word_count(strip_tags((string) $post->body)) < $floor
             && \Illuminate\Support\Facades\Cache::add(self::expandFlag($post), 1, now()->addHours(6))) {
             $why = $this->expandToLength($post->refresh(), $floor);
-            Log::info("Editorial pipeline #{$post->id}: " . ($why ?? 'expanded to length and re-checked'));
+            \App\Support\EditorialLog::write("Editorial pipeline #{$post->id}: " . ($why ?? 'expanded to length and re-checked'));
         }
 
         return null;
@@ -607,7 +607,7 @@ EDITOR NOTE: " . $opts['note'] : ''),
             $attrs['queued_at'] = null;   // out of the queue for good
         }
         $post->forceFill($attrs)->save();
-        Log::info("Editorial pipeline #{$post->id}: held ({$status}) — {$reason}");
+        \App\Support\EditorialLog::write("Editorial pipeline #{$post->id}: held ({$status}) — {$reason}");
 
         return $status === 'rejected' ? "rejected: {$reason}" : "held: {$reason}";
     }
@@ -690,7 +690,7 @@ EDITOR NOTE: " . $opts['note'] : ''),
             'sources' => $this->sourceRecords($sources, $fc),
             'ai_usage' => self::addUsage($post->ai_usage, $ai->usage()),   // the article's total, not just this pass
         ])->save();
-        Log::info("Editorial pipeline #{$post->id}: expanded {$words} → {$newWords} words, fact-check ready");
+        \App\Support\EditorialLog::write("Editorial pipeline #{$post->id}: expanded {$words} → {$newWords} words, fact-check ready");
 
         return null;
     }
