@@ -255,6 +255,16 @@ class PublishGate
         if ($long && self::reusesRecentSentence($post, $long)) {
             $fails['reused-sentence'] = 'Reuses a sentence from a recent article.';
         }
+        if (! self::isOpinion($post)) {
+            // Money totals must add up wherever the reader sees them; FAQs must not carry figures the article lacks.
+            $takeaways = implode("\n", array_map(fn ($t) => is_array($t) ? implode(' ', $t) : (string) $t, (array) $post->takeaways));
+            if ($bad = ReportingCheck::arithmeticProblem($post->excerpt . "\n\n" . $post->body . "\n\n" . $takeaways)) {
+                $fails['figure-arithmetic'] = 'The parts of a money total do not add up ("' . mb_substr($bad, 0, 90) . '…"). State each total exactly as a named source gives it.';
+            }
+            foreach (EditorialStandards::faqProblems(array_values((array) $post->faqs), (string) $post->body) as $i => $msg) {
+                $fails['faq-' . ($i + 1)] = $msg . ' Correct or remove that FAQ.';
+            }
+        }
         preg_match_all('/<h2[^>]*>(.*?)<\/h2>/is', (string) $post->body, $h);
         foreach ($h[1] ?? [] as $heading) {
             if (in_array(self::norm(strip_tags($heading)), self::GENERIC_HEADINGS, true)) {
@@ -371,7 +381,8 @@ class PublishGate
             'news_freshness' => $c(self::staleness($post) === null, true, self::staleness($post) ?? 'Event and source are current.'),
             'headline_accuracy' => $c($headline->isEmpty() && ! $has(['headline-proposal']), true, $headline->isNotEmpty() ? (string) $headline->first()['problem']
                 : ($wording['headline-proposal'] ?? 'Headline claims match the sources.')),
-            'figure_consistency' => $c($figures->isEmpty(), true, $figures->isEmpty() ? 'No unexplained difference between money figures.' : (string) $figures->first()['problem']),
+            'figure_consistency' => $c($figures->isEmpty() && ! ($figFail = collect($fails)->first(fn ($v, $k) => $k === 'figure-arithmetic' || str_starts_with($k, 'faq-'))), true,
+                $figures->isNotEmpty() ? (string) $figures->first()['problem'] : ($figFail ?? 'No unexplained difference between money figures; totals add up.')),
             'people_identified' => $c(! $has(['person-intro']), false, $has(['person-intro']) ? (string) collect($wording)->first(fn ($v, $k) => str_starts_with($k, 'person-intro')) : 'People introduced with full name and title.'),
             'political_neutrality' => $c(! $has(['loaded-language']), false, $wording['loaded-language'] ?? 'No loaded political language in our own voice.'),
             'headline_context' => $c($place === null, false, $place === null ? 'Headline names the place, or none is needed.' : "Headline does not name the place ({$place})."),

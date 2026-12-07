@@ -202,6 +202,50 @@ class EditorialStandards
     // ── Political language ───────────────────────────────────────────────────────
 
     /** The first loaded political phrase used outside quotation marks, or null. */
+    /**
+     * FAQs are written by the first quick rewrite at ingest, before research and fact-checking, and the research writer
+     * does not rewrite them (#95: an FAQ kept a total of "$7.5 billion" for parts that add up to $8.5 billion after the
+     * body was corrected). An answer may only repeat what the checked body says: a money figure or percentage the body
+     * does not state, a total that does not add up, or loaded language in our own voice is a problem.
+     *
+     * @param  array<int,array{question?:string,answer?:string}>  $faqs
+     * @return array<int,string> FAQ index => problem
+     */
+    public static function faqProblems(array $faqs, string $bodyHtml): array
+    {
+        $body = self::plain($bodyHtml);
+        $bodyMoney = array_map('strval', ReportingCheck::money($body));
+        preg_match_all('/\b\d+(?:\.\d+)?\s?(?:%|percent\b)/i', $body, $pm);
+        $bodyPct = array_map(fn ($x) => (float) $x, $pm[0]);
+        $out = [];
+        foreach (array_values($faqs) as $i => $faq) {
+            $answer = (string) ($faq['answer'] ?? '');
+            $text = ((string) ($faq['question'] ?? '')) . ' ' . $answer;
+            $missing = array_diff(array_map('strval', ReportingCheck::money($text)), $bodyMoney);
+            preg_match_all('/\b\d+(?:\.\d+)?\s?(?:%|percent\b)/i', $text, $fm);
+            $missingPct = array_diff(array_map(fn ($x) => (float) $x, $fm[0]), $bodyPct);
+            if (ReportingCheck::arithmeticProblem($answer)) {
+                $out[$i] = 'FAQ ' . ($i + 1) . ' states a total that its own parts do not add up to.';
+            } elseif ($missing || $missingPct) {
+                $out[$i] = 'FAQ ' . ($i + 1) . ' gives a figure the article does not state; answers may only repeat checked facts from the article.';
+            } elseif ($phrase = self::loadedLanguage($answer)) {
+                $out[$i] = 'FAQ ' . ($i + 1) . " uses the loaded phrase \"{$phrase}\" in our own voice.";
+            }
+        }
+
+        return $out;
+    }
+
+    /** The FAQs without the ones faqProblems() rejects (null when none remain). */
+    public static function checkedFaqs(?array $faqs, string $bodyHtml): ?array
+    {
+        $faqs = array_values((array) $faqs);
+        $bad = self::faqProblems($faqs, $bodyHtml);
+        $kept = array_values(array_diff_key($faqs, $bad));
+
+        return $kept ?: null;
+    }
+
     public static function loadedLanguage(string $text): ?string
     {
         $plain = ' ' . mb_strtolower(self::unquoted(self::plain($text))) . ' ';

@@ -76,6 +76,18 @@ class EditorialStandardsTest extends TestCase
         $this->assertFalse(LeadCheck::excerptRepeatsLead($excerpt, $adds));
     }
 
+    public function test_a_correction_note_is_not_judged_as_the_articles_ending(): void
+    {
+        $paras = '<p>The state approved the budget plan on Monday after a long debate in the chamber.</p>'
+            . '<p>Lawmakers voted 30 to 20 for the plan, which raises school funding across the state.</p>'
+            . '<p>Opponents said the plan spends too much and promised to revisit it during the next session.</p>'
+            . '<p>The plan takes effect in July, when the new fiscal year begins for the state government.</p>';
+        $note = '<p class="correction-note"><em>Correction (December 7, 2026): An earlier version of this article also misstated a figure of 1,250 seats.</em></p>';
+        $this->assertNull(LeadCheck::unrelatedEnding('State approves budget plan', $paras . $note));
+        // The same paragraph as a real ending is still judged.
+        $this->assertNotNull(LeadCheck::unrelatedEnding('State approves budget plan', $paras . '<p>Separately, an airline said it would add 1,250 seats on routes to Florida this winter season.</p>'));
+    }
+
     public function test_a_paragraph_that_repeats_another_is_caught(): void
     {
         $a = '<p>The governor would raise the corporate tax rate by one percentage point for businesses with more than $10 million in taxable income, the plan says.</p>';
@@ -101,6 +113,52 @@ class EditorialStandardsTest extends TestCase
         // Explained figures pass.
         $ok = '<p>The plan adds more than $3 billion a year in new taxes and an initial $1 billion to the $4.5 billion the state already spends, for at least $8.5 billion starting in 2028.</p>';
         $this->assertSame([], ReportingCheck::findings('T', $ok, [['text' => str_repeat('Hochul proposed taxes. ', 20)]], '', $this->research()));
+    }
+
+    public function test_money_totals_must_add_up(): void
+    {
+        $bad = 'The plan combines $3 billion from new tax hikes, $1 billion from Wall Street revenue, and $4.5 billion in existing annual spending, totaling $7.5 billion starting in fiscal year 2028.';
+        $this->assertNotNull(ReportingCheck::arithmeticProblem($bad));
+        $this->assertNull(ReportingCheck::arithmeticProblem(str_replace('totaling $7.5 billion', 'totaling $8.5 billion', $bad)));
+        // Parts larger than an exact or capped total are wrong; an "at least" total, or parts that fall short (some may be
+        // unnamed), are not.
+        $this->assertNull(ReportingCheck::arithmeticProblem('With $3 billion in new taxes, $1 billion from Wall Street and $4.5 billion already spent, the total would be at least $8 billion.'));
+        $this->assertNotNull(ReportingCheck::arithmeticProblem('With $3 billion in new taxes, $1 billion from Wall Street and $4.5 billion already spent, the total would be up to $8 billion.'));
+        $this->assertNull(ReportingCheck::arithmeticProblem('Combined with $4.5 billion in existing spending and $3 billion in new taxes, the total would be about $7.5 billion.'));
+        $this->assertNull(ReportingCheck::arithmeticProblem('Combined with the new tax revenue and $4.5 billion in existing spending, the total would be $8.5 billion.'));
+        // An aside between dashes is not a part (#95 body: "$4.5 billion ... —increased by $1.7 billion in May—").
+        $this->assertNull(ReportingCheck::arithmeticProblem('Combined with $3 billion in new taxes and $4.5 billion in existing spending—increased by $1.7 billion in May—the total would reach $7.5 billion.'));
+        $this->assertNotNull(ReportingCheck::arithmeticProblem('Combined with $4.5 billion in existing spending and $3 billion in new taxes, the total would be $6 billion.'));
+        // A total stated before its parts is not misread (#95: "a total of $7.5 billion, noting the $4.5 billion … and the $3 billion").
+        $this->assertNull(ReportingCheck::arithmeticProblem('The Post reported a total of $7.5 billion, noting the $4.5 billion in existing spending and the $3 billion in tax increases.'));
+        // A total with only one listed part is not arithmetic we can check.
+        $this->assertNull(ReportingCheck::arithmeticProblem('The city spent $2 million on repairs, bringing the total to $9 million this year.'));
+
+        $f = ReportingCheck::findings('T', "<p>{$bad}</p>", [['text' => str_repeat('Hochul proposed taxes. ', 20)]], '', $this->research());
+        $this->assertNotEmpty(array_filter($f, fn ($i) => str_contains($i['problem'], 'do not add up')));
+    }
+
+    public function test_faq_answers_may_only_repeat_checked_figures(): void
+    {
+        $body = '<p>Hochul proposed taxes raising more than $3 billion a year, plus an initial $1 billion; with the $4.5 billion already spent, at least $8.5 billion would be available. The corporate rate would rise by 1 percentage point to 8.25%.</p>';
+        $faqs = [
+            ['question' => 'What is the rate?', 'answer' => 'The top corporate rate would rise to 8.25%.'],
+            ['question' => 'How much in total?', 'answer' => 'The plan combines $3 billion, $1 billion and $4.5 billion, totaling $7.5 billion.'],
+            ['question' => 'Who pays?', 'answer' => 'Corporations with more than $20 million in income.'],
+            ['question' => 'Who objects?', 'answer' => 'Critics call it a liberal wish list.'],
+        ];
+        $problems = EditorialStandards::faqProblems($faqs, $body);
+        $this->assertSame([1, 2, 3], array_keys($problems));
+        $this->assertStringContainsString('do not add up', $problems[1]);
+        $this->assertStringContainsString('does not state', $problems[2]);
+        $this->assertSame([$faqs[0]], EditorialStandards::checkedFaqs($faqs, $body));
+        $this->assertNull(EditorialStandards::checkedFaqs([$faqs[2]], $body));
+
+        $post = new Post(['title' => 'New York Gov. Hochul Proposes $3B in Taxes', 'excerpt' => 'x', 'body' => $body, 'faqs' => $faqs]);
+        $post->forceFill(['research_package' => $this->research()]);
+        $fails = PublishGate::failures($post);
+        $this->assertArrayHasKey('faq-2', $fails);
+        $this->assertArrayNotHasKey('faq-1', $fails);
     }
 
     public function test_headlines_name_the_place_and_keep_a_proposal_a_proposal(): void

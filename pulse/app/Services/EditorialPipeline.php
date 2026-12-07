@@ -130,10 +130,16 @@ class EditorialPipeline
         // ── INDEPENDENT FACT-CHECK (gpt-5.4) against the sources and the package ──
         [$draft, $fc] = $this->checkAndFix($ai, $draft, $sources, null, $post, $package);
 
+        $finalBody = \App\Support\SourcePolicy::nameOutlet($draft['body'], $verification);
+        // FAQs date from the first quick rewrite at ingest; keep only answers the checked body supports.
+        if ($dropped = \App\Support\EditorialStandards::faqProblems(array_values((array) $post->faqs), $finalBody)) {
+            Log::info("Editorial pipeline #{$post->id}: dropped " . count($dropped) . ' FAQ(s): ' . implode(' ', $dropped));
+        }
         $post->forceFill([
             'title' => $draft['headline'] ?: $post->title,      // slug was set at ingest and does not change
             'excerpt' => $draft['excerpt'] ?: $post->excerpt,
-            'body' => \App\Support\SourcePolicy::nameOutlet($draft['body'], $verification),
+            'body' => $finalBody,
+            'faqs' => \App\Support\EditorialStandards::checkedFaqs($post->faqs, $finalBody),
             'takeaways' => \App\Support\ArticleSections::takeaways($draft['takeaways'] ?? []),
             'meta_title' => self::safeMeta($draft['meta_title'] ?? '', $draft, $post->meta_title ?: \Illuminate\Support\Str::limit((string) $draft['headline'], 60, '')),
             'meta_description' => self::safeMeta($draft['meta_description'] ?? '', $draft, $post->meta_description ?: \Illuminate\Support\Str::limit((string) ($draft['excerpt'] ?? ''), 160)),

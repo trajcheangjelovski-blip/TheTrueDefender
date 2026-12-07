@@ -75,6 +75,12 @@ class ReportingCheck
             self::legal($title, $bodyHtml, $excerpt, $evidence),
             self::freshness($bodyHtml, $research, $sources),
             self::figureDiscrepancy($bodyHtml, $research),
+            ($bad = self::arithmeticProblem($bodyHtml)) ? [[
+                'claim' => $bad,
+                'problem' => 'The article presents money figures whose parts do not add up to the total it states.',
+                'severity' => 'critical',
+                'fix' => 'State each total exactly as a named source gives it and list only the parts that source names; do not add or combine figures yourself.',
+            ]] : [],
         );
     }
 
@@ -118,8 +124,53 @@ class ReportingCheck
         return $out;
     }
 
-    /** @return array<int,float> money amounts in a text, in dollars */
-    private static function money(string $text): array
+    /**
+     * #95 FAQ (7 Dec): "$3 billion from new tax hikes, $1 billion from Wall Street revenue surges, and $4.5 billion in
+     * existing annual spending, totaling $7.5 billion" - the parts add up to $8.5 billion. A sentence that names parts
+     * and then a total ("totaling", "a total of", "combined", "adds up to") must add up. Hedged totals ("at least",
+     * "more than", "about") allow the matching direction; anything else allows only rounding. Only parts that add up to
+     * MORE than the stated total are an error: a sentence may name some parts in words ("the new tax revenue") or leave
+     * one out, which can only make the real total larger. Asides in parentheses or between dashes are not parts.
+     * Returns the sentence.
+     */
+    public static function arithmeticProblem(string $text): ?string
+    {
+        foreach (self::sentences(self::plain($text)) as $original) {
+            $sentence = (string) preg_replace(['/\([^)]*\)/', '/\s?[—–]\s?[^—–]*[—–]\s?/u', '/\s--\s[^-]*\s--\s/'], ' ', $original);
+            if (! preg_match('/\b(?:total(?:ing|ling|s)?|(?:a|the) combined|combined (?:total|with)|altogether|adds? up to|bringing (?:it|the total) to)\b/i', $sentence, $kw, PREG_OFFSET_CAPTURE)) {
+                continue;
+            }
+            $parts = self::money(substr($sentence, 0, $kw[0][1]), false);
+            $after = substr($sentence, $kw[0][1]);
+            $totals = self::money($after, false);
+            // "Combined with X and Y, the total would be Z": the parts may follow the keyword.
+            if (count($parts) < 2 && count($totals) >= 3 && stripos($kw[0][0], 'combined with') === 0) {
+                $parts = array_slice($totals, 0, -1);
+                $totals = array_slice($totals, -1);
+            }
+            if (count($parts) < 2 || count($totals) !== 1) {
+                continue;
+            }
+            $sum = array_sum($parts);
+            $total = $totals[0];
+            $hedge = preg_match('/\b(at least|more than|over|upward of|in excess of)\s+\$/i', $after) ? 'min'
+                : (preg_match('/\b(up to|less than|under|no more than)\s+\$/i', $after) ? 'max'
+                : (preg_match('/\b(about|around|roughly|nearly|almost|approximately|some|close to)\s+\$/i', $after) ? 'approx' : 'exact'));
+            $tolerance = match ($hedge) {
+                'min' => null,        // "at least $X": larger parts are consistent, smaller ones may leave parts unnamed
+                'approx' => 0.1,
+                default => 0.02,
+            };
+            if ($tolerance !== null && $sum > $total * (1 + $tolerance)) {
+                return $original;
+            }
+        }
+
+        return null;
+    }
+
+    /** @return array<int,float> money amounts in a text, in dollars (distinct values unless $unique is false) */
+    public static function money(string $text, bool $unique = true): array
     {
         preg_match_all('/\$\s?(\d[\d,]*(?:\.\d+)?)\s*(trillion|billion|million|thousand|[TBMK]\b)?/i', $text, $m, PREG_SET_ORDER);
         $out = [];
@@ -130,7 +181,7 @@ class ReportingCheck
             $out[] = round((float) str_replace(',', '', $x[1]) * $mult);
         }
 
-        return array_values(array_unique($out));
+        return $unique ? array_values(array_unique($out)) : $out;
     }
 
     /**

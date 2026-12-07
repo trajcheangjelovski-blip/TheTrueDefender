@@ -85,8 +85,7 @@ class LeadCheck
     /** A description of a weak, background-only ending, or null. */
     public static function backgroundEnding(string $bodyHtml): ?string
     {
-        preg_match_all('/<p[^>]*>(.*?)<\/p>/is', $bodyHtml, $m);
-        $paras = array_values(array_filter(array_map(fn ($p) => trim(html_entity_decode(strip_tags($p), ENT_QUOTES | ENT_HTML5, 'UTF-8')), $m[1] ?? [])));
+        $paras = self::articleParagraphs($bodyHtml);
         if (count($paras) < 3) {
             return null;
         }
@@ -116,8 +115,7 @@ class LeadCheck
      */
     public static function unrelatedEnding(string $title, string $bodyHtml): ?string
     {
-        preg_match_all('/<p[^>]*>(.*?)<\/p>/is', $bodyHtml, $m);
-        $paras = array_values(array_filter(array_map(fn ($p) => trim(html_entity_decode(strip_tags($p), ENT_QUOTES | ENT_HTML5, 'UTF-8')), $m[1] ?? [])));
+        $paras = self::articleParagraphs($bodyHtml);
         if (count($paras) < 4) {
             return null;
         }
@@ -139,11 +137,22 @@ class LeadCheck
         return $overlap < 0.3 && ($marker || $bigNumber) ? $last : null;
     }
 
+    /**
+     * The article's own paragraphs as plain text. Correction and update notes are editorial notices appended to the
+     * article, not its ending, so they are left out of the opening/ending checks.
+     */
+    private static function articleParagraphs(string $bodyHtml): array
+    {
+        $bodyHtml = (string) preg_replace('#<p[^>]*class="[^"]*(?:correction-note|update-note)[^"]*"[^>]*>.*?</p>#is', '', $bodyHtml);
+        preg_match_all('/<p[^>]*>(.*?)<\/p>/is', $bodyHtml, $m);
+
+        return array_values(array_filter(array_map(fn ($p) => trim(html_entity_decode(strip_tags($p), ENT_QUOTES | ENT_HTML5, 'UTF-8')), $m[1] ?? [])));
+    }
+
     /** Does the final paragraph mostly repeat the headline or the opening paragraph? Returns the final paragraph or null. */
     public static function endingRepeatsOpening(string $title, string $bodyHtml): ?string
     {
-        preg_match_all('/<p[^>]*>(.*?)<\/p>/is', $bodyHtml, $m);
-        $paras = array_values(array_filter(array_map(fn ($p) => trim(html_entity_decode(strip_tags($p), ENT_QUOTES | ENT_HTML5, 'UTF-8')), $m[1] ?? [])));
+        $paras = self::articleParagraphs($bodyHtml);
         if (count($paras) < 4) {
             return null;
         }
