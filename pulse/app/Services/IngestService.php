@@ -61,13 +61,10 @@ class IngestService
         // with no date anywhere it is skipped.
         $maxAgeHours = (float) \App\Models\Setting::get('ingest_max_age_hours', 3);
         $rank = \App\Support\StoryPipeline::enabled();   // ranked queue: score + keep, processBest() picks
-        // Story of Hope (human-interest) stays current for days, not hours.
-        $freshCutoff = ResearchAnalyst::isHumanInterest($source->category?->slug)
-            ? now()->subDays(ResearchAnalyst::HUMAN_INTEREST_DAYS)
-            : now()->subHours($maxAgeHours);
-        if ($rank) {
-            $freshCutoff = now()->subHours($maxAgeHours);   // ranked queue: one age limit for every section
-        }
+        // Story of Hope (human-interest) stays current for days, not hours - in the ranked queue too
+        // (7 Dec: a 6-hour limit there threw away good-news stories, whose feeds post a few a day, before
+        // the section's 5-hour turn came round; the publish rules already allow them HUMAN_INTEREST_DAYS).
+        $freshCutoff = self::freshCutoff($source->category?->slug, $maxAgeHours);
 
         foreach ($items as $item) {
             // Freshness gate: drop stale stories so the site stays current.
@@ -442,6 +439,14 @@ class IngestService
             return false;
     }
 
+    /** Oldest source date a feed story of this section may have: days for Story of Hope, else $maxAgeHours. */
+    private static function freshCutoff(?string $sectionSlug, float $maxAgeHours): \Illuminate\Support\Carbon
+    {
+        return ResearchAnalyst::isHumanInterest($sectionSlug)
+            ? now()->subDays(ResearchAnalyst::HUMAN_INTEREST_DAYS)
+            : now()->subHours($maxAgeHours);
+    }
+
     /** The feed item as stored for the ranked queue. */
     private static function payloadOf(array $item, ?array $screen): array
     {
@@ -470,9 +475,9 @@ class IngestService
     {
         $maxAge = (float) \App\Models\Setting::get('ingest_max_age_hours', 12);
         $dropped = 0;
-        foreach (IngestedItem::where('status', 'scored')->get() as $r) {
+        foreach (IngestedItem::with('source.category')->where('status', 'scored')->get() as $r) {
             $at = self::payloadDate($r) ?? $r->created_at;
-            if ($at && $at->lt(now()->subHours($maxAge))) {
+            if ($at && $at->lt(self::freshCutoff($r->source?->category?->slug, $maxAge))) {
                 $r->delete();
                 $dropped++;
             }
@@ -527,7 +532,7 @@ class IngestService
         $screen = ['score' => (int) $best->editorial_score, 'urgent' => (bool) ($item['urgent'] ?? false), 'reason' => (string) ($item['reason'] ?? '')];
         $categories = \App\Models\Category::where('is_active', true)->whereNotIn('slug', ['opinion'])->get(['id', 'slug', 'name', 'icon']);
         $catList = $categories->map(fn ($c) => ['slug' => $c->slug, 'name' => $c->name])->all();
-        $freshCutoff = now()->subHours($maxAge);
+        $freshCutoff = self::freshCutoff($source->category?->slug, $maxAge);
 
         $best->update(['status' => 'pending']);
         Log::info("Ranked queue: taking item #{$best->id} (score {$best->editorial_score}, {$source->name}): {$best->title}");
