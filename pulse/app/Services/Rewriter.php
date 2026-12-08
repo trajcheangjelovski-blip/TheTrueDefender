@@ -590,7 +590,7 @@ class Rewriter
             'excerpt' => \App\Support\ArticleSanitizer::cleanText(Str::limit(trim((string) $data['excerpt']), 480, '')),
             'body' => $body,
             'takeaways' => $withTakeaways ? self::cleanTakeaways($data['takeaways'] ?? []) : [],
-            'meta_title' => Str::limit(trim((string) $data['meta_title']), 60, ''),
+            'meta_title' => \App\Support\MetaTitle::fit((string) $data['meta_title']),
             'meta_description' => Str::limit(trim((string) $data['meta_description']), 170, ''),
             // [{issue, text}] — EditorialPipeline keeps only those that match a verified, correctable finding.
             'corrections' => array_values(array_filter(array_map(
@@ -822,7 +822,7 @@ class Rewriter
             'is_top_story' => (bool) ($data['is_top_story'] ?? false),
             'is_trending' => (bool) ($data['is_trending'] ?? false),
             'focus_keyword' => Str::limit(trim((string) ($data['focus_keyword'] ?? '')), 60, ''),
-            'meta_title' => Str::limit(trim((string) ($data['meta_title'] ?? '')), 60, ''),
+            'meta_title' => \App\Support\MetaTitle::fit((string) ($data['meta_title'] ?? '')),
             'meta_description' => Str::limit(trim((string) ($data['meta_description'] ?? '')), 170, ''),
         ];
     }

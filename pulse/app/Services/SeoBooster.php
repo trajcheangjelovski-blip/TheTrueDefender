@@ -153,7 +153,7 @@ class SeoBooster
 
         return [
             'focus_keyword' => Str::limit(trim($data['focus_keyword']), 60, ''),
-            'meta_title' => Str::limit(trim($data['meta_title']), 60, ''),
+            'meta_title' => \App\Support\MetaTitle::fit($data['meta_title']),
             'meta_description' => Str::limit(trim($data['meta_description']), 170, ''),
         ];
     }

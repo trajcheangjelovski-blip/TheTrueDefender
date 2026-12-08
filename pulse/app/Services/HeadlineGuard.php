@@ -106,7 +106,7 @@ class HeadlineGuard
             } elseif ($f === 'social_text' && ($fallback = self::summaryCaption($excerpt))) {
                 $changes[$f] = $fallback;
             } elseif ($f === 'meta_title') {
-                $changes[$f] = Str::limit((string) ($changes['title'] ?? $post->title), 60, '');
+                $changes[$f] = \App\Support\MetaTitle::fit((string) ($changes['title'] ?? $post->title));
             } else {
                 EditorialLog::write("Headline check #{$post->id}: the {$f} may mislead ({$problem}) and no safe correction came back — for an editor: {$texts[$f]}");
 

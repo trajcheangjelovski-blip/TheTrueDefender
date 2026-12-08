@@ -288,7 +288,7 @@ class SeoAnalyzer
             'checks' => $checks,
             'suggestions' => $suggestions,
             'suggested' => [
-                'meta_title' => Str::limit($s['meta_title'] ?: $s['title'], 60, ''),
+                'meta_title' => \App\Support\MetaTitle::fit($s['meta_title'] ?: $s['title']),
                 'meta_description' => (string) $s['meta_description'],
                 'focus_keyword' => (string) $s['focus_keyword'],
             ],

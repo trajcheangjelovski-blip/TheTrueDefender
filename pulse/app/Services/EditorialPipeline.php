@@ -148,7 +148,7 @@ class EditorialPipeline
             'body' => $finalBody,
             'faqs' => \App\Support\EditorialStandards::checkedFaqs($post->faqs, $finalBody),
             'takeaways' => \App\Support\ArticleSections::takeaways($draft['takeaways'] ?? []),
-            'meta_title' => self::safeMeta($draft['meta_title'] ?? '', $draft, $post->meta_title ?: \Illuminate\Support\Str::limit((string) $draft['headline'], 60, '')),
+            'meta_title' => self::safeMeta($draft['meta_title'] ?? '', $draft, $post->meta_title ?: \App\Support\MetaTitle::fit((string) $draft['headline'])),
             'meta_description' => self::safeMeta($draft['meta_description'] ?? '', $draft, $post->meta_description ?: \Illuminate\Support\Str::limit((string) ($draft['excerpt'] ?? ''), 160)),
             'sources' => $this->sourceRecords($sources, $fc),
             'story_type' => $draft['story_type'],
