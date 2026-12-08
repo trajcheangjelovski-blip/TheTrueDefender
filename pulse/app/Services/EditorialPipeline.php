@@ -410,6 +410,15 @@ EDITOR NOTE: " . $opts['note'] : ''),
             if (! $fixable || (! $fc['issues'] && ! $wording && ! $unverifiedOnly)) {
                 break;
             }
+            // Headline only (8 Dec 2026, #174): when every blocking finding is about the headline, write a new
+            // headline (one short AI call, checked in code) instead of rewriting the article, which kept the headline.
+            if ($fc['verdict'] !== 'ready' && ($new = $this->headlineFix($ai, $draft, $fc, $sources, $asOf, $research))) {
+                [$draft, $fc] = $new;
+                if (($rank = self::draftRank($draft, $fc, $wordingOf($draft), $floor)) <= $best[2]) {
+                    $best = [$draft, $fc, $rank];
+                }
+                continue;
+            }
             // Surgical first (8 Dec 2026): remove only the sentences the fact-check blocks on (never the lead,
             // never below the word floor), then at most one re-check. A whole-article AI rewrite often brought
             // new errors; it runs below only when this cannot fix the draft.
@@ -490,6 +499,52 @@ EDITOR NOTE: " . $opts['note'] : ''),
      *
      * @return array{0:array,1:array}|null [draft, fact_check], or null to fall back to an AI rewrite
      */
+    /**
+     * A new headline when the only blocking findings are about the headline. 8 Dec 2026, #174: "First Far-Right
+     * Governor" where the sources say "first far-right state government"; three whole-article fix passes kept the
+     * headline, so the story was held each time. The new headline must pass the code headline checks (absolute
+     * words and figures as the sources state them, nothing the article lacks) before the one re-check.
+     *
+     * @return array{0:array,1:array}|null [draft, fact_check]
+     */
+    private function headlineFix(AiClient $ai, array $draft, array $fc, array $sources, ?string $asOf, ?array $research): ?array
+    {
+        if (! (bool) (int) Setting::get('headline_fix_first', '1') || ! empty($fc['unverified'])) {
+            return null;
+        }
+        $headline = trim((string) ($draft['headline'] ?? ''));
+        $critical = array_values(array_filter((array) ($fc['issues'] ?? []), fn ($i) => is_array($i) && ($i['severity'] ?? '') === 'critical'));
+        $aboutHeadline = fn ($i) => trim((string) ($i['claim'] ?? '')) === $headline || str_starts_with((string) ($i['problem'] ?? ''), 'The headline');
+        if ($headline === '' || ! $critical || count(array_filter($critical, $aboutHeadline)) !== count($critical)) {
+            return null;
+        }
+        $problems = implode("\n", array_map(fn ($i) => '- ' . trim(($i['problem'] ?? '') . ' ' . ($i['fix'] ?? '')), $critical));
+        $article = trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags(str_replace('</p>', "</p>\n", (string) $draft['body'])), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+        $system = "You write one news headline for the article below. The current headline was rejected for the problems listed.\n"
+            . "Write a new headline, roughly 50-75 characters, that states only what the article states, using the sources' own wording "
+            . "for any first/only/largest-type word and any figure, or leaving them out. No clickbait. " . HeadlineGuard::TERM_RULE;
+        $user = "CURRENT HEADLINE: {$headline}\n\nPROBLEMS:\n{$problems}\n\nARTICLE:\n" . \Illuminate\Support\Str::limit($article, 6000, '');
+        try {
+            $data = $ai->json('headline_fix', $system, $user, ['headline' => ['type' => 'string']], \App\Support\AiModels::writer(), 90);
+        } catch (\Throwable) {
+            return null;
+        }
+        $new = trim(trim(strip_tags((string) ($data['headline'] ?? ''))), " \"'");
+        $reference = $article . ' ' . ($draft['excerpt'] ?? '');
+        if ($new === '' || $new === $headline || mb_strlen($new) > 110
+            || \App\Support\HeadlineClaimCheck::findings($new, (string) $draft['body'], $sources) !== []
+            || ! HeadlineGuard::safe($new, $reference, 110)) {
+            Log::info("Headline fix rejected: \"{$new}\" (was \"{$headline}\")");
+
+            return null;
+        }
+        $trial = ['headline' => $new] + $draft;
+        $again = $this->checker->check($ai, $trial['headline'], $trial['body'], $sources, $asOf, false, $research, (string) ($trial['excerpt'] ?? ''));
+        Log::info("Headline fix: \"{$headline}\" -> \"{$new}\" (re-check: {$again['verdict']})");
+
+        return $again['verdict'] === 'ready' || (int) ($again['critical'] ?? 99) < count($critical) ? [$trial, $again] : null;
+    }
+
     private function surgicalFix(AiClient $ai, array $draft, array $fc, array $sources, ?string $asOf, ?array $research, int $floor): ?array
     {
         if (! (bool) (int) Setting::get('surgical_fix_first', '1')) {
