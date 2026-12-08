@@ -127,7 +127,8 @@ class EditorialPipeline
             'min_words' => PublishGate::minWords($post->category?->slug === 'story-of-hope' ? 'human_interest' : null, (bool) $post->is_breaking)];
         $draft = $this->rewriter->writeArticle($ai, 'new', $brief);
         if (! $draft) {
-            return $this->holdForResearch($post, $ai, $braveBefore, 'the writer produced nothing usable', null);
+            return $this->holdForResearch($post, $ai, $braveBefore, 'the writer produced nothing usable'
+                . (Rewriter::$lastReject ? ' — ' . Rewriter::$lastReject : ''), null);
         }
         if (! empty($draft['needs_reporting'])) {
             return $this->holdForResearch($post, $ai, $braveBefore, 'needs reporting: ' . implode(' ', $draft['reporting_gaps']));
@@ -722,7 +723,7 @@ EDITOR NOTE: " . $opts['note'] : ''),
         $keepUsage = fn () => $post->forceFill(['ai_usage' => self::addUsage($post->ai_usage, $ai->usage())])->saveQuietly();
         if (! $fixed) {
             $keepUsage();
-            \App\Support\EditorialLog::write("Rescue #{$post->id}: the writer produced nothing usable; story stays held.");
+            \App\Support\EditorialLog::write("Rescue #{$post->id}: the writer produced nothing usable" . (Rewriter::$lastReject ? ' (' . Rewriter::$lastReject . ')' : '') . '; story stays held.');
 
             return 'rescue: the writer produced nothing usable';
         }

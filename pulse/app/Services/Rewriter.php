@@ -405,8 +405,17 @@ class Rewriter
      *
      * @return array{story_type:string,headline:string,excerpt:string,body:string,takeaways:array<int,string>,meta_title:string,meta_description:string,corrections:array<int,string>,change_summary:string}|null
      */
+    /** Why the last writeArticle() call returned null (for the editorial log). */
+    public static ?string $lastReject = null;
+
     public function writeArticle(\App\Services\AiClient $ai, string $mode, array $brief): ?array
     {
+        self::$lastReject = null;
+        // 8 Dec 2026: 15 of 83 runs ended "the writer produced nothing usable" — on trusted-outlet stories the
+        // writer answered "needs_reporting" (told to when it could not reach the word floor), which the caller
+        // may not accept, so the answer was thrown away. Where the caller cannot accept a refusal, the writer
+        // is not offered one: it writes what the verified material supports, and the gate/expand pass judge length.
+        $canRefuse = ! empty($brief['allow_needs_reporting']) || $mode === 'revision';
         $sources = array_values(array_filter((array) ($brief['sources'] ?? []), fn ($s) => filled(trim(strip_tags((string) ($s['text'] ?? ''))))));
         if (! $sources && $mode !== 'fix') {
             return null;
@@ -457,7 +466,9 @@ class Rewriter
             . "\n\n" . self::STRICT_SPECIFICS
             . ($mode === 'fix' ? '' : "\n\n=== WORKED EXAMPLES (v" . \App\Support\EditorialPolicy::examplesVersion() . ") ===\n" . \App\Support\EditorialPolicy::examples())
             . "\n\n=== OUTPUT ===\n"
-            . "- status: \"ready\", or \"needs_reporting\" when the evidence cannot support a credible article (policy section 11). With needs_reporting, body is \"\" and reporting_gaps lists the specific gaps.\n"
+            . ($canRefuse
+                ? "- status: \"ready\", or \"needs_reporting\" when the evidence cannot support a credible article (policy section 11). With needs_reporting, body is \"\" and reporting_gaps lists the specific gaps.\n"
+                : "- status: \"ready\". This story is confirmed by the outlets in the research: write the article from what they report, at whatever length the verified material supports. Never return an empty body.\n")
             . "- reporting_gaps: facts or conflicts an editor must resolve (also for a ready draft); otherwise [].\n"
             . "- body: valid HTML using <p>, optional <h2> (zero to four, specific to this story), and discreet inline <a> links using exact research URLs only. Preserve useful existing attribution and links. Never add a source-list section.\n"
             . "- headline: accurate and specific, roughly 50–75 characters, no clickbait.\n"
@@ -501,7 +512,9 @@ class Rewriter
             $user .= "\n\nLENGTH: the article must be at least {$min} words. Reach it by developing the verified material "
                 . 'in the research — the confirmed facts, quotes, the timeline and dated background, and what each source adds — '
                 . 'never by repeating points, padding, speculating or adding anything the research does not state.'
-                . ($mode === 'new' ? ' If the verified material genuinely cannot support that length, return status "needs_reporting" and list what is missing.' : '');
+                . ($mode !== 'new' ? '' : ($canRefuse
+                    ? ' If the verified material genuinely cannot support that length, return status "needs_reporting" and list what is missing.'
+                    : ' If the verified material genuinely cannot support that length, write the accurate article it does support (shorter is fine) and list what is missing in reporting_gaps — never pad, never return an empty body.'));
         }
         $user .= ($research !== '' ? "\n\n=== RESEARCH ===" . $research : '');
         if ($mode === 'new' && filled($brief['feedback'] ?? null)) {
@@ -510,7 +523,7 @@ class Rewriter
 
         $stage = match ($mode) { 'fix' => 'article_fix', 'revision' => 'article_revision', default => 'article_write' };
         $data = $ai->json($stage, $system, $user, [
-            'status' => ['type' => 'string', 'enum' => ['ready', 'needs_reporting']],
+            'status' => ['type' => 'string', 'enum' => $canRefuse ? ['ready', 'needs_reporting'] : ['ready']],
             'reporting_gaps' => ['type' => 'array', 'items' => ['type' => 'string']],
             'story_type' => ['type' => 'string', 'enum' => ['breaking', 'political', 'crime', 'world', 'explainer', 'human_interest', 'opinion']],
             'headline' => ['type' => 'string'],
@@ -529,7 +542,16 @@ class Rewriter
             'update_note' => ['type' => 'string'],
         ], \App\Support\AiModels::writer(), 180);   // the WRITING model (gpt-5.4-mini) — never the research/fact-check model
 
+        if (! $data) {
+            try {
+                $why = $ai->lastError();
+            } catch (\Throwable) {
+                $why = null;
+            }
+            self::$lastReject = 'the AI call returned nothing (' . ($why ?? 'no error recorded') . ')';
+        }
         if ($data && ($data['status'] ?? 'ready') === 'needs_reporting') {
+            self::$lastReject = 'the writer answered "needs reporting": ' . Str::limit(implode('; ', array_map('strval', (array) ($data['reporting_gaps'] ?? []))), 200);
             // Honest "not enough evidence" result. Callers that do not opt in keep getting null (nothing usable).
             return ! empty($brief['allow_needs_reporting'])
                 ? ['needs_reporting' => true, 'reporting_gaps' => array_values(array_map('strval', (array) ($data['reporting_gaps'] ?? [])))]
@@ -540,6 +562,8 @@ class Rewriter
         // Switched-off sections are removed in code before the fact-check and gate see the draft.
         $body = \App\Support\ArticleSections::strip($body, ! empty($brief['opinion']));
         if ($body === '' || str_word_count(strip_tags($body)) < 200) {
+            self::$lastReject ??= 'the draft was ' . str_word_count(strip_tags($body)) . ' words (minimum 200)';
+
             return null;
         }
 
