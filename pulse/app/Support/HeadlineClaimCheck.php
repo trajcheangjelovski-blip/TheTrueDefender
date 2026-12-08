@@ -45,6 +45,17 @@ class HeadlineClaimCheck
         'after', 'before', 'over', 'into', 'than', 'one', 'dies', 'die', 'died', 'says', 'said', 'say', 'now',
     ];
 
+    /**
+     * Words that END the phrase an absolute term describes. 8 Dec 2026: "the sole occupant who died when…" took
+     * "died" and "when" as qualifiers, so the source's "the aircraft's sole occupant" did not back it; "the oldest
+     * suspect in chef…" needed "chef" next to "oldest". The claim is the noun phrase, not the rest of the sentence.
+     */
+    private const END_PHRASE = [
+        'who', 'whom', 'whose', 'which', 'that', 'when', 'where', 'while', 'because', 'if', 'after', 'before', 'as',
+        'and', 'or', 'but', 'to', 'in', 'on', 'at', 'for', 'from', 'of', 'with', 'by', 'into', 'since', 'amid', 'during',
+        'was', 'were', 'is', 'are', 'has', 'have', 'had', 'will', 'would', 'could', 'can', 'said', 'says',
+    ];
+
     /** Paraphrases that mean the same qualifier. */
     private const SAME = [
         'surviving' => ['surviving', 'remaining', 'living', 'alive', 'survivor'],
@@ -142,6 +153,9 @@ class HeadlineClaimCheck
             }
             $qualifiers = [];
             for ($j = $i + 1; $j < count($words) && count($qualifiers) < 3; $j++) {
+                if (in_array($words[$j], self::END_PHRASE, true) && $j > $i + 1) {
+                    break;   // the phrase the term describes has ended ("sole occupant | who died")
+                }
                 if (! in_array($words[$j], self::STOP, true) && ! in_array($words[$j], self::ABSOLUTES, true)) {
                     $qualifiers[] = $words[$j];
                 }
