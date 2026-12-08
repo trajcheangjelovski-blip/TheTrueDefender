@@ -64,12 +64,9 @@ class SeoBooster
 
         // Guarantee at least one internal link (otherwise the link check hard-fails).
         if (substr_count(strtolower((string) $post->body), '<a ') === 0) {
-            $rel = Post::published()->where('category_id', $post->category_id)
-                ->where('id', '!=', $post->id)->latest('published_at')->first();
-            if ($rel) {
-                $post->body = (string) $post->body
-                    . '<p class="related-inline">Related: <a href="' . route('post.show', $rel) . '">'
-                    . e($rel->title) . '</a></p>';
+            // The most similar article only (RelatedPosts) — never just the newest one in the section.
+            if ($line = \App\Support\RelatedPosts::fallbackLine($post)) {
+                $post->body = (string) $post->body . $line;
                 $post->saveQuietly();
             }
         }

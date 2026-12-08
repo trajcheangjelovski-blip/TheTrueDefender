@@ -12,7 +12,8 @@ use Illuminate\Support\Str;
 /**
  * Adds internal + authoritative external links to a post body using AI, then
  * VALIDATES every link so broken/hallucinated ones are impossible:
- *   - internal links must resolve to a real published post / category
+ *   - internal links must go to a RELATED published post (RelatedPosts), on a
+ *     phrase that names its subject, once per post — or a real category
  *   - external links must be English Wikipedia or a .gov site AND return 200
  * Anything that fails validation is unwrapped back to plain text.
  */
@@ -73,22 +74,12 @@ class LinkEnricher
         return true;
     }
 
-    /** Real published posts we may link to (same category first, then recent). */
+    /** Published articles about the same subject (RelatedPosts), never just the newest ones. */
     private function internalCandidates(Post $post): array
     {
-        $sameCat = Post::published()
-            ->when($post->category_id, fn ($q) => $q->where('category_id', $post->category_id))
-            ->whereKeyNot($post->id)
-            ->latest('published_at')->take(6)->get(['title', 'slug']);
-
-        $recent = Post::published()
-            ->whereKeyNot($post->id)
-            ->whereNotIn('id', $sameCat->pluck('id'))
-            ->latest('published_at')->take(6)->get(['title', 'slug']);
-
-        return $sameCat->concat($recent)
-            ->map(fn (Post $p) => ['title' => $p->title, 'url' => '/post/' . $p->slug])
-            ->take(10)->all();
+        return \App\Support\RelatedPosts::for($post, 6)
+            ->map(fn ($r) => ['title' => $r['post']->title, 'url' => '/post/' . $r['post']->slug, 'excerpt' => (string) $r['post']->excerpt])
+            ->all();
     }
 
     /** Ask the AI to wrap existing phrases in links (no wording changes). */
@@ -107,8 +98,12 @@ class LinkEnricher
         You add hyperlinks to an existing HTML news article body. Follow EXACTLY:
         - Do NOT change, add, or remove any words. Only wrap phrases that already
           exist in the text with <a> tags.
-        - INTERNAL links: add 2-4, using ONLY URLs from the provided list, on
-          phrases relevant to that article. Never invent internal URLs.
+        - INTERNAL links: add 0-3, using ONLY URLs from the provided list, and ONLY
+          on a phrase that is itself about that linked article's subject (the
+          same event, person or issue its headline names). A name, place or
+          organisation that merely also appears there is not enough. Link each
+          URL at most once. When no option fits, add no internal link — none is
+          better than a wrong one. Never invent internal URLs.
         - EXTERNAL links: add up to 3 to authoritative references only — English
           Wikipedia (https://en.wikipedia.org/wiki/Article_Name) or official US
           government (.gov) pages — on notable named entities (people, agencies,
@@ -177,11 +172,13 @@ class LinkEnricher
         }
         $allowedInternal = collect($candidates)->pluck('url')
             ->map(fn ($u) => rtrim($u, '/'))->flip();
+        $byUrl = collect($candidates)->keyBy(fn ($c) => rtrim((string) ($c['url'] ?? ''), '/'))->all();
+        $seen = [];
         $externalChecks = 0;
 
         return preg_replace_callback(
             '/<a\b[^>]*href=(["\'])(.*?)\1[^>]*>(.*?)<\/a>/is',
-            function (array $m) use ($allowedInternal, &$externalChecks, $preserved) {
+            function (array $m) use ($allowedInternal, &$externalChecks, $preserved, $byUrl, &$seen) {
                 $href = html_entity_decode(trim($m[2]));
                 $text = $m[3];
                 if (isset($preserved[$href . "\n" . $this->wording($text)])) {
@@ -194,7 +191,12 @@ class LinkEnricher
                 $isInternal = $host === null || $host === parse_url(config('app.url'), PHP_URL_HOST);
                 if ($isInternal) {
                     $path = '/' . ltrim(rtrim($path, '/'), '/');
-                    if (preg_match('#^/post/([^/]+)$#', $path, $mm) && Post::where('slug', $mm[1])->exists()) {
+                    // Only an offered (related) article, on a phrase that names its subject, and once per article.
+                    if (preg_match('#^/post/([^/]+)$#', $path, $mm) && ($c = $byUrl['/post/' . $mm[1]] ?? null) && ! isset($seen[$mm[1]])
+                        && \App\Support\RelatedPosts::anchorFits(strip_tags($text), (string) $c['title'], (string) ($c['excerpt'] ?? ''))
+                        && Post::where('slug', $mm[1])->exists()) {
+                        $seen[$mm[1]] = true;
+
                         return '<a href="/post/' . $mm[1] . '">' . $text . '</a>';
                     }
                     if (preg_match('#^/category/([^/]+)$#', $path, $mm) && Category::where('slug', $mm[1])->exists()) {

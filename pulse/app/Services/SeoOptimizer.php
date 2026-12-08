@@ -36,12 +36,9 @@ class SeoOptimizer
         // when nothing else stuck, append a contextual "Related" link to a real recent
         // post in the same category.
         if (substr_count(strtolower((string) $post->body), '<a ') === 0) {
-            $rel = Post::published()->where('category_id', $post->category_id)
-                ->where('id', '!=', $post->id)->latest('published_at')->first();
-            if ($rel) {
-                $post->body = (string) $post->body
-                    . '<p class="related-inline">Related: <a href="' . route('post.show', $rel) . '">'
-                    . e($rel->title) . '</a></p>';
+            // The most similar article only (RelatedPosts) — never just the newest one in the section.
+            if ($line = \App\Support\RelatedPosts::fallbackLine($post)) {
+                $post->body = (string) $post->body . $line;
                 $post->saveQuietly();
             }
         }
