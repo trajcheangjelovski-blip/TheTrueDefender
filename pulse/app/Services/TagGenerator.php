@@ -34,7 +34,8 @@ class TagGenerator
                             'Return 3 to 5 evergreen TOPIC labels for this news article — the durable '
                             . 'subjects a reader would follow over time (people, places, organizations, '
                             . 'ongoing issues), NOT one-off specifics. Title Case, 1-3 words each, no '
-                            . 'hashtags. Prefer broad labels many future stories could also share.'],
+                            . 'hashtags. Prefer broad labels many future stories could also share. '
+                            . 'Never use a label that implies something the article does not establish (an arrest before a flight is not "Drunk Driving"; an allegation is not "Fraud").'],
                         ['role' => 'user', 'content' => 'TITLE: ' . $title . "\n\n" . Str::limit(strip_tags((string) $body), 2000, '')],
                     ],
                     'response_format' => [

@@ -412,6 +412,37 @@ class EditorialStandards
         return null;
     }
 
+    /**
+     * Sentences of plain text, not split after an abbreviation ("Nov. 1, 2026", "Gov. Kathy Hochul", "U.S.
+     * officials"). 8 Dec 2026: the summary of #162 became "1, 2026, while wearing full uniform..." when a split
+     * after "Nov." took the second half of a sentence.
+     *
+     * @return array<int,string>
+     */
+    public static function sentences(string $text): array
+    {
+        $abbr = 'Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|Mr|Mrs|Ms|Dr|Gov|Sen|Rep|Gen|Lt|Col|Sgt|Capt|Cmdr|Adm|Maj|Cpl|'
+            . 'St|Ft|Mt|Jr|Sr|No|Inc|Co|Corp|Ltd|vs|Prof|Rev|Hon|Det|Insp|Supt|Atty|Ave|Blvd';
+        $text = trim(preg_replace('/\s+/u', ' ', $text));
+        // Protect the dot of an abbreviation, a single capital initial ("John F. Kennedy") and dotted acronyms ("U.S.").
+        $text = preg_replace('/\b(' . $abbr . ')\.(?=\s)/u', "$1\u{2024}", $text);
+        $text = preg_replace('/(?<=\b[A-Z])\.(?=\s+[A-Z])/u', "\u{2024}", $text);
+        $text = preg_replace_callback('/\b(?:[A-Z]\.){2,}/u', fn ($m) => str_replace('.', "\u{2024}", $m[0]), $text);
+        $parts = preg_split('/(?<=[.!?]|[.!?]["\x{201D}])\s+(?=["\x{201C}]?[A-Z0-9])/u', $text) ?: [];
+
+        return array_values(array_filter(array_map(fn ($s) => trim(str_replace("\u{2024}", '.', $s)), $parts), 'strlen'));
+    }
+
+    /** Is this text a complete sentence (not a fragment that starts or ends mid-sentence)? */
+    public static function isFragment(string $text): bool
+    {
+        $t = trim(html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+
+        // Starts mid-sentence (lowercase, punctuation, "1, 2026, while...") or stops on a connecting word ("...arrested on").
+        return $t !== '' && (preg_match('/^[\p{Ll},;:.)\]-]/u', $t) || preg_match('/^\d{1,4}(?:st|nd|rd|th)?,\s/u', $t)
+            || preg_match('/\b(?:the|a|an|of|on|in|at|to|and|or|but|with|for|by|from|as|that)$/iu', $t));
+    }
+
     public static function plain(string $html): string
     {
         return ReportingCheck::plain(preg_replace('/<h[1-6][^>]*>.*?<\/h[1-6]>/is', "\n", $html));

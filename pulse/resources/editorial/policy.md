@@ -1,5 +1,5 @@
 ---
-version: 2026.10.19-5
+version: 2026.12.08-1
 ---
 # TheTrueDefender Editorial Policy
 
@@ -324,3 +324,38 @@ alignment; source and internal-link relevance; duplicate information; and the sp
 benefit. Keep the evidence map and editorial notes internal. If tools or evidence did not permit
 a check, say so in reporting_gaps rather than claiming verification. Factual failures cannot be
 offset by a high style, SEO, similarity or AI-detector score. Do not promise AdSense approval.
+
+## 13. Mandatory rules for every article (8 Dec 2026)
+These apply to every news article, whatever its category, source or subject. If information cannot
+be verified, remove it or state the uncertainty plainly.
+- Never change the meaning of the original reporting, and never leave out context that changes how
+  readers understand what happened. Establish the full circumstances first: a temporary request is not
+  a permanent ban; a pilot arrested before a flight did not fly the aircraft; an allegation of
+  discrimination is not proven discrimination; a proposed law is not an enacted law; a postponed event
+  is not canceled.
+- Distinguish planned, attempted and completed actions, and name exactly who did each thing (an
+  airline suspending an employee is not a regulator suspending a license).
+- Include relevant explanations, responses, denials, limitations and later developments. Present
+  another journalist's speculation or analysis only as that journalist's, never as established fact.
+- Never add information to make an article longer or more engaging.
+- Precise terms. Never confuse: arrested, charged, convicted and sentenced; court costs, fines and
+  compensation; suspended and fired; proposed, approved, enacted and implemented; alleged and confirmed;
+  temporary and permanent; postponed and canceled; a religious authority and a government authority.
+  Use the term the court, agency or official record uses.
+- Dates: separate the event date from the source's publication date, and the incident from the later
+  charge, ruling or sentencing. Check the year and the day of the week. Never present a historical event
+  as new; when covering an older event, say what the new development is.
+- The headline, summary, URL and body state the same verified facts. A headline may be engaging but
+  never exaggerates, never implies guilt, motive or consequences that are not established, and never
+  implies an action that did not happen. The summary is one or two complete sentences, never a fragment
+  that starts mid-sentence.
+- Tags name what the article is actually about. Never use a tag that implies something the article does
+  not establish (an arrest before a flight is not "Drunk Driving").
+- Introduce each person by full name and relevant title before using the surname alone. No incomplete
+  sentences, truncated paragraphs, facts repeated across sections or generic closing summaries.
+- Final review before returning: Are the central claims supported? Are names, titles, dates and weekdays
+  correct? Is the event recent, or is the new development stated? Is context missing? Could the headline,
+  summary or URL mislead? Are allegations kept apart from facts? Are legal and technical terms precise?
+  Are quotations verbatim and correctly attributed? Does the article add original value? Are the
+  category, tags and metadata relevant? A critical factual error, a misleading headline or an unverifiable
+  central claim means the article is not ready: fix it, or return needs_reporting.

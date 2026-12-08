@@ -498,22 +498,25 @@ EDITOR NOTE: " . $opts['note'] : ''),
      */
     public static function excerptFromBody(array $draft, array $wording, callable $wordingOf): ?array
     {
-        $excerptRules = ['excerpt-repeats-lead', 'excerpt-restates-headline'];
-        if (! $wording || array_diff(array_keys($wording), $excerptRules)) {
+        $excerptRules = ['excerpt-repeats-lead', 'excerpt-restates-headline', 'excerpt-fragment'];
+        $before = array_keys($wording);
+        if (! array_intersect($before, $excerptRules)) {
             return null;
         }
         preg_match_all('#<p\b[^>]*>(.*?)</p>#is', (string) ($draft['body'] ?? ''), $m);
         foreach (array_slice($m[1], 1) as $para) {
             $text = trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($para), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
-            foreach (preg_split('/(?<=[.!?])\s+(?=[A-Z0-9"\x{201C}])/u', $text) as $sentence) {
+            foreach (\App\Support\EditorialStandards::sentences($text) as $sentence) {
                 $words = str_word_count($sentence);
                 // A whole statement of fact: no quotation (out of context it can mislead), no dangling "He"/"It".
                 if ($words < 12 || mb_strlen($sentence) > 280 || preg_match('/["\x{201C}\x{201D}]/u', $sentence)
+                    || \App\Support\EditorialStandards::isFragment($sentence)
                     || preg_match('/^(He|She|It|They|This|That|These|Those|His|Her|Its|Their|But|And|Also|However)\b/', $sentence)) {
                     continue;
                 }
                 $try = ['excerpt' => $sentence] + $draft;
-                if (! array_intersect(array_keys($wordingOf($try)), $excerptRules)) {
+                $after = array_keys($wordingOf($try));
+                if (! array_intersect($after, $excerptRules) && ! array_diff($after, $before)) {
                     return $try;
                 }
             }

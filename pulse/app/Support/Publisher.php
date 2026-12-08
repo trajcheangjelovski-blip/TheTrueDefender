@@ -27,6 +27,21 @@ class Publisher
             }
         }
 
+        // The URL says what the published headline says. A draft keeps the slug of its first (ingest) title, which
+        // the writer may have corrected since (8 Dec 2026: "...-drunk-flight-with-cocaine" for a pilot arrested before
+        // boarding). Only at FIRST publication: a URL that has been public is never changed here.
+        if (blank($post->published_at) && filled($post->title)) {
+            $base = \Illuminate\Support\Str::limit(\Illuminate\Support\Str::slug($post->title), 120, '');
+            $base = rtrim($base, '-') ?: 'story';
+            if ($base !== '' && ! preg_match('/^' . preg_quote($base, '/') . '(-\d+)?$/', (string) $post->slug)) {
+                $slug = $base;
+                for ($i = 2; Post::where('slug', $slug)->whereKeyNot($post->id)->exists(); $i++) {
+                    $slug = $base . '-' . $i;
+                }
+                $post->slug = $slug;
+            }
+        }
+
         // A normal save fires PostObserver (social fan-out); web push is handled
         // separately by the throttled push:notify job.
         $post->forceFill([

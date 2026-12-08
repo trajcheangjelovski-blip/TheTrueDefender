@@ -206,11 +206,24 @@ class FactChecker
         exact words in quotation marks.
         EVENT LIFECYCLE: flag as critical a completed event described as ongoing, a result stated that no packet
         reports, and a preview whose scheduled event has passed; flag an ending that repeats the headline or opening.
+        TERMS, ACTIONS AND CONTEXT: flag as critical, with the fix from the sources: a legal, financial, political,
+        military or medical term other than the one the sources use for that fact (court costs called a fine, charged
+        called convicted or sentenced, arrested called convicted, suspended called fired, proposed called approved or
+        enacted, approved called implemented, alleged called confirmed, temporary called permanent, postponed called
+        canceled, a religious authority called a government authority); a planned or attempted action written as
+        completed (a pilot arrested before boarding written as having flown); an action credited to the wrong actor
+        (the airline suspended the pilot, written as the airline suspending his license); another outlet's
+        speculation or analysis stated as fact; and a left-out fact that changes what happened (a temporary request
+        reported as a ban, an allegation reported as proven).
+        HEADLINE AND SUMMARY: flag as critical a headline or summary that states or implies something the body and
+        sources do not establish (an action that did not happen, guilt, a motive, a consequence), and a summary that
+        is not a complete sentence.
         Set sensitive=true when the story involves deaths, injuries, minors, sexual crimes, or criminal
         allegations against named people.
         SYS;
 
-        $user = "HEADLINE: {$title}\n\nARTICLE:\n" . Str::limit($article, 9000, '')
+        $user = "HEADLINE: {$title}\n\n" . (trim($excerpt) !== '' ? 'SUMMARY: ' . trim(strip_tags($excerpt)) . "\n\n" : '')
+            . "ARTICLE:\n" . Str::limit($article, 9000, '')
             . ($research ? "\n\n=== RESEARCH PACKAGE (event identity) ===\n" . \App\Services\ResearchAnalyst::identityBlock($research) . \App\Services\ResearchAnalyst::developingBlock($research) : '')
             . "\n\n=== SOURCE EXCERPTS ==={$evidence}"
             . "\n\n" . \App\Support\NewsCalendar::block()

@@ -662,6 +662,7 @@ class Rewriter
         entities: people, places, organizations, and ongoing issues (e.g. "Immigration",
         "Donald Trump", "Federal Reserve", "Ukraine War", "Supreme Court"). Title Case,
         1-3 words each, no hashtags. Prefer labels that many future stories could also share.
+        Never use a label that implies something the article does not establish (an arrest before a flight is not "Drunk Driving"; an allegation is not "Fraud").
 
         {$takeawaysRule}
 

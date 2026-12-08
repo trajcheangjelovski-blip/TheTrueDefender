@@ -279,6 +279,10 @@ class PublishGate
             $fails['background-ending'] = 'The article ends on incidental background ("' . mb_substr($ending, 0, 90) . '…"). End on the latest verified '
                 . 'development, a verified follow-up or next step, or another relevant verified detail from the research instead.';
         }
+        if (filled($post->excerpt) && EditorialStandards::isFragment((string) $post->excerpt)) {
+            $fails['excerpt-fragment'] = 'The summary is not a complete sentence ("' . mb_substr(trim(strip_tags((string) $post->excerpt)), 0, 60)
+                . '…"). Write it as one or two complete sentences with the central verified fact.';
+        }
         if (LeadCheck::excerptRestatesHeadline($post->excerpt, (string) $post->title)) {
             $fails['excerpt-restates-headline'] = 'The excerpt restates the headline. State the most important verified fact instead.';
         }
