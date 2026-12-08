@@ -782,28 +782,13 @@ EDITOR NOTE: " . $opts['note'] : ''),
     }
 
     /**
-     * Event identity, not headline similarity: another post about the same event
-     * (same event date, place and type) already covers it, and this one has no
-     * newer development. Different events with similar headlines get different keys.
+     * Event identity, not headline similarity: another live or ready post already covers
+     * this event and its latest development (SameEvent: same key, or same dates and
+     * the same event in other words). A genuinely newer development may be an update.
      */
     private function sameEventAlreadyCovered(Post $post, array $package): ?string
     {
-        if (! (bool) (int) Setting::get('research_verify_event_identity', '1') || str_starts_with((string) $package['event_key'], 'undated')) {
-            return null;
-        }
-        $other = Post::where('event_key', $package['event_key'])->where('id', '!=', $post->id)
-            ->where(fn ($q) => $q->where('status', 'published')->orWhere('review_status', 'ready'))
-            ->where('created_at', '>=', now()->subDays(7))->latest('id')->first();
-        if (! $other) {
-            return null;
-        }
-        $theirs = (string) ($other->research_package['latest_development']['date'] ?? '');
-        $ours = (string) ($package['latest_development']['date'] ?? '');
-        if ($ours !== '' && $theirs !== '' && strtotime($ours) > strtotime($theirs)) {
-            return null;   // a genuinely newer development — an update is allowed
-        }
-
-        return "Same event already covered by #{$other->id} (\"" . Str::limit($other->title, 60) . '") with no newer development.';
+        return \App\Support\SameEvent::covering($post, $package)['reason'] ?? null;
     }
 
     /**

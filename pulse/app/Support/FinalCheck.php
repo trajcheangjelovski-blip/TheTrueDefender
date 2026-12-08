@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\Cache;
  * package and — for developing stories — a live re-check:
  *
  *   1. Was the story researched, and is the event identified?      (package present)
+ *      Does another live/ready story already cover it?           (SameEvent)
  *   2-3. Is the event date known and do the sources describe it?     (ResearchAnalyst::assess)
  *   4-5. Is the main development still current / not superseded?    (age + live newer-coverage check)
  *   6. Is a "breaking" label supported?                              (assess → breaking)
@@ -65,6 +66,16 @@ class FinalCheck
         }
         if ($check['reject'] || $check['hold']) {
             $fails['research'] = (string) ($check['reject'] ?? $check['hold']);
+        }
+        // One event, one article: a story another live or ready story already covers (event and development)
+        // is taken out of the queue for good, so a repeat never goes live, whatever the order they were written in.
+        if (($same = SameEvent::covering($post, $package))) {
+            $fails['same-event'] = $same['reason'];
+            if ($post->status === 'draft') {
+                $post->forceFill(['review_status' => 'rejected', 'queued_at' => null,
+                    'research_package' => ['hold_reason' => $same['reason']] + $package])->saveQuietly();
+                EditorialLog::write("Rejected #{$post->id} before publishing — {$same['reason']}");
+            }
         }
         if ($post->is_breaking && ! $check['breaking'] && (bool) (int) Setting::get('block_misleading_breaking', '1')) {
             $fails['misleading-breaking'] = 'Labelled breaking, but the research found no recent development that justifies it.';
