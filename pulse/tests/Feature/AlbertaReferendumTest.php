@@ -239,6 +239,21 @@ class AlbertaReferendumTest extends TestCase
             . '<p>' . $ending . '</p>';
     }
 
+    public function test_an_event_under_way_with_no_results_date_is_not_outdated_by_its_start_time(): void
+    {
+        $pkg = ['lifecycle' => ['event' => 'Supreme Court hearing', 'scheduled_at' => '2026-12-08', 'stage' => 'during',
+            'results_expected_at' => "end of Supreme Court's term (year not specified)", 'article_type' => 'results_report']];
+        $now = \Illuminate\Support\Carbon::parse('2026-12-08 12:00');
+        $this->assertFalse(EventLifecycle::outdated($pkg, $now), 'the hearing started today; no ruling date is known');
+
+        $pkg['lifecycle']['results_expected_at'] = '2026-12-08 10:00';
+        $this->assertTrue(EventLifecycle::outdated($pkg, $now), 'a known results time that has passed still holds it');
+
+        $preview = ['lifecycle' => ['event' => 'Vote', 'scheduled_at' => '2026-12-08 09:00', 'stage' => 'preview',
+            'results_expected_at' => 'unknown', 'article_type' => 'preview']];
+        $this->assertTrue(EventLifecycle::outdated($preview, $now), 'a preview is still outdated once the event has started');
+    }
+
     public function test_the_ending_and_excerpt_must_not_repeat_the_opening(): void
     {
         $title = 'Albertans vote on non-binding separation question Monday';

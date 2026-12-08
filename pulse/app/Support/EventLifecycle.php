@@ -33,7 +33,12 @@ class EventLifecycle
         if (empty($l['event']) || ! in_array($l['article_type'] ?? '', ['preview'], true) && ! in_array($l['stage'] ?? '', ['preview', 'during'], true)) {
             return false;
         }
-        $end = self::endAt($package);
+        // A story about an event already under way ("during") ends when its results are due: its START time has
+        // passed by definition, so it is never the end. When the results date is unknown or not a date (e.g. "end of
+        // the Supreme Court's term"), nothing says the story is out of date (#150, 8 Dec 2026: a hearing held today
+        // was treated as over at midnight). A preview still falls back to the scheduled time.
+        $during = ($l['stage'] ?? '') === 'during' && ($l['article_type'] ?? '') !== 'preview';
+        $end = $during ? self::time($l['results_expected_at'] ?? null) : self::endAt($package);
 
         return $end !== null && ($now ?? now())->gt($end);
     }
