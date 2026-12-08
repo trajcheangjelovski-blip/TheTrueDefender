@@ -409,6 +409,16 @@ EDITOR NOTE: " . $opts['note'] : ''),
             if (! $fixable || (! $fc['issues'] && ! $wording && ! $unverifiedOnly)) {
                 break;
             }
+            // Surgical first (8 Dec 2026): remove only the sentences the fact-check blocks on (never the lead,
+            // never below the word floor), then at most one re-check. A whole-article AI rewrite often brought
+            // new errors; it runs below only when this cannot fix the draft.
+            if ($fc['verdict'] !== 'ready' && ($cut = $this->surgicalFix($ai, $draft, $fc, $sources, $asOf, $research, $floor))) {
+                [$draft, $fc] = $cut;
+                if (($rank = self::draftRank($draft, $fc, $wordingOf($draft), $floor)) <= $best[2]) {
+                    $best = [$draft, $fc, $rank];
+                }
+                continue;
+            }
 
             // Blocking style rules first — at the end of a long list of minor
             // findings they were being ignored ("news reports identified ...").
@@ -469,6 +479,44 @@ EDITOR NOTE: " . $opts['note'] : ''),
         }
 
         return [$draft, $fc];
+    }
+
+    /**
+     * Remove the flagged sentences instead of rewriting the article. Accepted only when the lead paragraph is
+     * untouched and the article stays at or above the word floor. When every blocking claim is located and the
+     * deterministic checks pass, no AI call is needed (FlaggedClaimRemover::apply); otherwise the sentences that
+     * can be located are removed and ONE independent re-check must pass the result.
+     *
+     * @return array{0:array,1:array}|null [draft, fact_check], or null to fall back to an AI rewrite
+     */
+    private function surgicalFix(AiClient $ai, array $draft, array $fc, array $sources, ?string $asOf, ?array $research, int $floor): ?array
+    {
+        if (! (bool) (int) Setting::get('surgical_fix_first', '1')) {
+            return null;
+        }
+        $lead = fn (string $body) => preg_match('#<p\b[^>]*>(.*?)</p>#is', $body, $m) ? trim(preg_replace('/\s+/', ' ', $m[1])) : '';
+        $original = $lead((string) ($draft['body'] ?? ''));
+        $acceptable = fn (string $body) => $original !== '' && $lead($body) === $original && str_word_count(strip_tags($body)) >= $floor;
+
+        if (($all = \App\Support\FlaggedClaimRemover::apply($draft, $fc, $sources, $research)) && $acceptable((string) $all[0]['body'])) {
+            Log::info('Surgical fix: removed ' . count($all[1]['auto_removed'] ?? []) . ' flagged sentence(s); no rewrite needed.');
+
+            return $all;
+        }
+        $cut = \App\Support\FlaggedClaimRemover::trim($draft, $fc, $sources, $research);
+        if (! $cut || ! $acceptable($cut['body'])) {
+            return null;
+        }
+        $trial = ['body' => $cut['body']] + $draft;
+        $again = $this->checker->check($ai, $trial['headline'], $trial['body'], $sources, $asOf, false, $research, (string) ($trial['excerpt'] ?? ''));
+        if ($again['verdict'] !== 'ready') {
+            return null;
+        }
+        $again['auto_removed'] = $cut['removed'];
+        $again['summary'] = trim(($again['summary'] ?? '') . ' Flagged sentences were removed (' . count($cut['removed']) . ') and the article was checked again.');
+        Log::info('Surgical fix: removed ' . count($cut['removed']) . ' flagged sentence(s); re-check passed.');
+
+        return [$trial, $again];
     }
 
     /**

@@ -207,4 +207,31 @@ class FixLoopTest extends TestCase
         $this->assertStringNotContainsString('according to reports', $draft['body']);
     }
 
+    // 8 Dec 2026: surgical first — flagged sentences are removed before any whole-article rewrite.
+
+    public function test_a_located_critical_claim_is_removed_without_a_rewrite(): void
+    {
+        [$draft, $fc] = $this->runLoop(
+            $this->draft(),
+            [$this->fc('needs_rewrite', [$this->critical('Acting Army Secretary Adam Telle announced the time of death')])],
+        );   // no writer call allowed, no second check
+
+        $this->assertSame('ready', $fc['verdict']);
+        $this->assertStringNotContainsString('Adam Telle', $draft['body']);
+        $this->assertStringContainsString('The Army carried out the execution at Fort Leavenworth', $draft['body'], 'the lead stays');
+    }
+
+    public function test_a_flagged_lead_is_never_cut_and_falls_back_to_a_rewrite(): void
+    {
+        Setting::put('max_fix_passes', '1');
+        $rewrite = $this->draft(['body' => str_replace('on Saturday afternoon', 'on Saturday', $this->draft()['body'])]);
+        [$draft, $fc] = $this->runLoop(
+            $this->draft(),
+            [$this->fc('needs_rewrite', [$this->critical('on Saturday afternoon')]), $this->fc('ready')],
+            [$rewrite],
+        );
+
+        $this->assertSame('ready', $fc['verdict']);
+        $this->assertStringContainsString('The Army carried out the execution at Fort Leavenworth on Saturday,', $draft['body']);
+    }
 }
