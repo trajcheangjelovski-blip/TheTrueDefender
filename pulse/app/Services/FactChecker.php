@@ -223,7 +223,10 @@ class FactChecker
         reported as a ban, an allegation reported as proven).
         HEADLINE AND SUMMARY: flag as critical a headline or summary that states or implies something the body and
         sources do not establish (an action that did not happen, guilt, a motive, a consequence), and a summary that
-        is not a complete sentence.
+        is not a complete sentence. Flag as critical a headline or summary that swaps the body's specific legal,
+        regulatory or technical term for a broader or different one, or widens who it applies to (8 Dec: a rule
+        on "performance improvement periods" for underperforming workers headlined as limiting "performance
+        reviews").
         Set sensitive=true when the story involves deaths, injuries, minors, sexual crimes, or criminal
         allegations against named people.
         SYS;

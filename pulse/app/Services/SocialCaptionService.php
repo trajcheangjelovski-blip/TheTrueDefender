@@ -48,7 +48,8 @@ class SocialCaptionService
                         ['role' => 'system', 'content' =>
                             'Write ONE punchy social-media caption (max 180 characters) to promote this news '
                             . 'article and make people want to click. No hashtags, no URL, no quotation marks; '
-                            . 'at most one emoji. Return only the caption text.'],
+                            . 'at most one emoji. State only what the headline and summary state. ' . \App\Services\HeadlineGuard::TERM_RULE
+                            . ' Return only the caption text.'],
                         ['role' => 'user', 'content' =>
                             'HEADLINE: ' . $post->title . "\n\n" . Str::limit(strip_tags($post->excerpt ?? ''), 400, '')],
                     ],

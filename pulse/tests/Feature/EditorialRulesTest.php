@@ -32,7 +32,7 @@ class EditorialRulesTest extends TestCase
 
     public function test_the_policy_has_the_mandatory_rules_and_a_new_version(): void
     {
-        $this->assertSame('2026.12.08-1', EditorialPolicy::version());
+        $this->assertSame('2026.12.08-2', EditorialPolicy::version());
         $text = EditorialPolicy::forPrompt();
         foreach (['court costs, fines and', 'planned, attempted and completed', 'a pilot arrested before a flight did not fly',
             'headline, summary, URL and body state the same verified facts', 'Tags name what the article is actually about'] as $rule) {

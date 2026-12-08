@@ -471,7 +471,7 @@ class Rewriter
                 : "- status: \"ready\". This story is confirmed by the outlets in the research: write the article from what they report, at whatever length the verified material supports. Never return an empty body.\n")
             . "- reporting_gaps: facts or conflicts an editor must resolve (also for a ready draft); otherwise [].\n"
             . "- body: valid HTML using <p>, optional <h2> (zero to four, specific to this story), and discreet inline <a> links using exact research URLs only. Preserve useful existing attribution and links. Never add a source-list section.\n"
-            . "- headline: accurate and specific, roughly 50–75 characters, no clickbait.\n"
+            . "- headline: accurate and specific, roughly 50–75 characters, no clickbait. " . \App\Services\HeadlineGuard::TERM_RULE . "\n"
             . "- excerpt: one or two sentences (under 300 characters) stating the most important fact.\n"
             . ($withTakeaways
                 ? "- takeaways: for an article of roughly 550+ words with several distinct developments, two to four short, specific bullets; for a short or single-event story, none. Never pad to a number.\n"
@@ -643,6 +643,7 @@ class Rewriter
               . 'stand alone without the article.'
             : 'Do NOT write key takeaways, a summary box or bullet-point recap anywhere.';
 
+        $termRule = \App\Services\HeadlineGuard::TERM_RULE;
         $system = <<<SYS
         You are a news editor for "{$site}", an independent US news outlet.
         Rewrite the source material below into an ORIGINAL news article in your own words.
@@ -674,6 +675,7 @@ class Rewriter
           questions that tease instead of inform. Then a one-sentence factual excerpt.
         - Also write social_text: a single punchy social-media caption (max 180 characters) that
           hooks readers to click through. No hashtags, no URL, no quotation marks; at most one emoji.
+        - Headline, excerpt and social_text: {$termRule}
         - Source: {$sourceName}. Include necessary attribution naturally in the article itself.
 
         Classify the story into EXACTLY ONE category by its actual content (ignore which

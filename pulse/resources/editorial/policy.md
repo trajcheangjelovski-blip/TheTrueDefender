@@ -1,5 +1,5 @@
 ---
-version: 2026.12.08-1
+version: 2026.12.08-2
 ---
 # TheTrueDefender Editorial Policy
 
@@ -342,6 +342,10 @@ be verified, remove it or state the uncertainty plainly.
   compensation; suspended and fired; proposed, approved, enacted and implemented; alleged and confirmed;
   temporary and permanent; postponed and canceled; a religious authority and a government authority.
   Use the term the court, agency or official record uses.
+- Never replace a specific legal, regulatory or technical term with a broader or different one, in the
+  headline, summary, social post or search title as much as in the body, and never widen who it applies
+  to. A rule giving underperforming federal workers a 30-day "performance improvement period" does not
+  limit "performance reviews"; an ICE detainer is not an arrest.
 - Dates: separate the event date from the source's publication date, and the incident from the later
   charge, ruling or sentencing. Check the year and the day of the week. Never present a historical event
   as new; when covering an older event, say what the new development is.

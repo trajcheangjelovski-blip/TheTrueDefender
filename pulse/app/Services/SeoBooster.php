@@ -107,7 +107,9 @@ class SeoBooster
         - focus_keyword: a SIMPLE 2-3 word search phrase taken VERBATIM from the TITLE
           (the main person/place/topic a reader would type). No punctuation, never 4+
           words, never a sentence.
-        - meta_title: <=60 characters, accurate and specific, containing the focus_keyword.
+        - meta_title: <=60 characters, accurate and specific, containing the focus_keyword. Shorten the
+          headline; never swap its terms for broader or different ones ("performance improvement periods"
+          is not "reviews"; a detainer is not an arrest; a proposal is not a law).
         - meta_description: about 140-160 characters, stating the article's most important
           fact and naturally containing the focus_keyword. Accurate — no clickbait, no
           exaggeration, nothing the article doesn't support.

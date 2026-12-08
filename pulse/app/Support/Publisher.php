@@ -27,6 +27,19 @@ class Publisher
             }
         }
 
+        // Headline and social post checked against the finished article before they go out (HeadlineGuard; 8 Dec,
+        // #172 "performance reviews" for "performance improvement periods"). Never holds the story.
+        if (blank($post->published_at)) {
+            try {
+                if (blank($post->social_text)) {
+                    app(\App\Services\SocialCaptionService::class)->for($post);
+                }
+                app(\App\Services\HeadlineGuard::class)->review($post, ['title', 'social_text']);
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning("Headline check #{$post->id} failed: " . $e->getMessage());
+            }
+        }
+
         // The URL says what the published headline says. A draft keeps the slug of its first (ingest) title, which
         // the writer may have corrected since (8 Dec 2026: "...-drunk-flight-with-cocaine" for a pilot arrested before
         // boarding). Only at FIRST publication: a URL that has been public is never changed here.
@@ -63,6 +76,9 @@ class Publisher
         try {
             if ((int) ($post->seo_score ?? 0) < 80) {
                 $booster->boost($post);
+            }
+            if (app(\App\Services\HeadlineGuard::class)->review($post->refresh(), ['meta_title'])) {
+                $post->saveQuietly();
             }
         } catch (\Throwable) {
             // non-fatal — the post is still published
