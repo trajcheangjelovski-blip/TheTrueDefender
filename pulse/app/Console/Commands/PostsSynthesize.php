@@ -158,6 +158,8 @@ class PostsSynthesize extends Command
         };
         $posts = $posts->filter(fn ($p) => $p->is_breaking || \App\Support\SectionPace::blocked($slugs[$p->category_id] ?? null, (int) $p->editorial_score) === null)
             ->sort(fn ($a, $b) => $key($a) <=> $key($b))->values();
+        // A low-value story waits while a better one is queued (StoryPipeline::lowValueWaits; min_write_score 55).
+        $posts = $posts->reject(fn ($p) => \App\Support\StoryPipeline::lowValueWaits($p, $slugs[$p->category_id] ?? null))->values();
         $posts = $this->slotCandidates($posts)->take($limit)->values();
 
         if ($posts->isEmpty()) {

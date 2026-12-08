@@ -20,7 +20,8 @@ class StorySynthesizer
     ) {}
 
     /** How many times a "needs research" draft may be researched and rewritten again. */
-    public const MAX_RETRIES = 3;
+    /** Two retries: three AI runs per story at most (8 Dec 2026: no story ever passed on a 4th run; ~16 calls each). */
+    public const MAX_RETRIES = 2;
 
     public function enabled(): bool
     {

@@ -32,6 +32,7 @@ class FixLoopTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        \App\Models\Setting::put('wording_blocks_publish', '1');   // these tests are about the wording rules themselves
         Queue::fake();
         Http::preventStrayRequests();
     }

@@ -36,6 +36,14 @@ class Publisher
             'queued_at' => null,
         ])->save();
 
+        // A fact-checked story published with wording a rule flags (PublishGate::SOFT_RULES): kept for an editor.
+        if ($notes = PublishGate::wordingNotes($post)) {
+            $package = (array) ($post->research_package ?? []);
+            $package['wording_notes'] = ['at' => now()->toIso8601String(), 'rules' => $notes];
+            $post->forceFill(['research_package' => $package])->saveQuietly();
+            EditorialLog::write("Published #{$post->id} with wording for an editor to polish (" . implode(', ', array_keys($notes)) . ") — {$post->title}");
+        }
+
         // Search metadata (meta title/description/keyword — never the body).
         try {
             if ((int) ($post->seo_score ?? 0) < 80) {

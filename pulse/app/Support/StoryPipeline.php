@@ -184,6 +184,32 @@ class StoryPipeline
         return "final-check-held:{$postId}";
     }
 
+    /**
+     * A low-value story (editorial score under min_write_score, default 55; 8 Dec 2026: a pizza price, winter tips for
+     * dogs, HOA fees - about 5 AI calls each) is not written while a better story is queued for writing. It is written
+     * anyway once the site has had no new post for quiet_minutes (default 90). Breaking news and a story of a section
+     * that is due (World 3h, Story of Hope 5h) are exempt.
+     */
+    public static function lowValueWaits(Post $post, ?string $slug = null): bool
+    {
+        $min = (int) Setting::get('min_write_score', 55);
+        if ($min <= 0 || $post->is_breaking || (int) $post->editorial_score >= $min) {
+            return false;
+        }
+        $slug ??= \App\Models\Category::whereKey($post->category_id)->value('slug');
+        if (SectionPace::due($slug)) {
+            return false;
+        }
+        $quiet = max(0, (int) Setting::get('quiet_minutes', 90));
+        if ($quiet > 0 && ! Post::where('status', 'published')->where('published_at', '>=', now()->subMinutes($quiet))->exists()) {
+            return false;
+        }
+
+        return Post::where('status', 'draft')->whereNotNull('queued_at')->whereNotNull('source_url')
+            ->whereNull('web_researched_at')->where('queued_at', '>=', now()->subHours(self::WAITING_HOURS))
+            ->where('editorial_score', '>=', $min)->whereKeyNot($post->id)->exists();
+    }
+
     public static function storyInProgress(): ?Post
     {
         [$start, $end] = DailyCap::window();
@@ -215,6 +241,10 @@ class StoryPipeline
             // establish the event", held every new story for 3 hours). posts:promote-queued sets the mark and
             // keeps re-checking it; a story that later passes is published as usual.
             if ($post->review_status === 'ready' && Cache::has(self::finalHoldKey($post->id))) {
+                continue;
+            }
+            // A low-value story that waits for better ones is not written yet, so it must not hold up ingestion.
+            if (blank($post->review_status) && self::lowValueWaits($post, $slugs[$post->category_id] ?? null)) {
                 continue;
             }
             // Its section is inside its waiting time (World 3h, Story of Hope 6h): it can't publish

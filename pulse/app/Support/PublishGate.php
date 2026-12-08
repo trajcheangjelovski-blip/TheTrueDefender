@@ -24,6 +24,18 @@ class PublishGate
         'the report also says', 'according to the report', 'the article says', 'the source article',
     ];
 
+    /**
+     * Wording and style rules a fact-checked ("ready") story publishes with instead of waiting (8 Dec 2026: 13 stories
+     * in a day were researched, written and fact-checked - 5 to 15 AI calls each - then held only for rules like these).
+     * Code repairs what it can before publishing (EditorialPipeline::repairHeld); what is left is kept on the post
+     * (research_package.wording_notes, admin filter "Published with wording to polish") for an editor. Setting
+     * wording_blocks_publish = 1 makes them block again. Facts, sources, age, length, the lead, FAQs, figures, links,
+     * loaded language, opinion in news and fabricated outreach always block.
+     */
+    public const SOFT_RULES = ['headline-echo', 'excerpt-repeats-lead', 'excerpt-restates-headline', 'background-ending',
+        'unrelated-ending', 'ending-repeats-opening', 'near-duplicate-sentence', 'repeated-sentence', 'repeated-paragraph',
+        'reused-sentence', 'generic-heading', 'stock-phrase', 'take-overlap', 'person-intro', 'rhetorical-question'];
+
     private const OUTREACH = [
         'did not respond to a request for comment', 'did not respond to requests for comment',
         'did not immediately respond to a request for comment', 'we reached out', 'we contacted',
@@ -52,17 +64,24 @@ class PublishGate
             $fails['unverified-claims'] = 'Unverified factual claims require editorial research before publication.';
         }
 
+        $sources = self::distinctSourceCount($post);
+
         // A fact-checked story may fall a little short (publish_words_tolerance_pct, default 5%):
         // 590 of 600 words is not a thin article, and padding it would not make it better.
         $words = str_word_count(strip_tags((string) $post->body));
         $floor = $post->review_status === 'ready' ? self::toleratedWords($minWords) : $minWords;
+        $need = $minWords;
+        // A fact-checked story with two or more independent sources is complete at min_verified_words (default 500;
+        // 8 Dec 2026: four checked stories of 518-575 words were held as "thin"). Lower story-type floors stay.
+        if ($post->review_status === 'ready' && $sources >= 2 && ($verified = max(1, (int) Setting::get('min_verified_words', 500))) < $floor) {
+            $floor = $need = $verified;
+        }
         if ($words < $floor) {
-            $fails['thin'] = "Body is {$words} words; needs at least {$minWords}.";
+            $fails['thin'] = "Body is {$words} words; needs at least {$need}.";
         }
 
         // A single-source story the source policy approved (official record, an established
         // outlet's attributed report, or an editor's approval) needs only that one source.
-        $sources = self::distinctSourceCount($post);
         if ($sources < $minSources && ! ($sources >= 1 && SourcePolicy::approved($post))) {
             $fails['single-source'] = "Only {$sources} distinct source(s); needs at least {$minSources}.";
         }
@@ -84,7 +103,36 @@ class PublishGate
             $fails['stale'] = $stale;
         }
 
-        return $fails + self::originality($post);
+        return self::blockingWording($fails + self::originality($post), $post->review_status === 'ready');
+    }
+
+    /** Is this gate rule a wording rule (SOFT_RULES; "person-intro-1" is "person-intro")? */
+    public static function isSoft(string $key): bool
+    {
+        return in_array(preg_replace('/-\d+$/', '', $key), self::SOFT_RULES, true);
+    }
+
+    public static function wordingBlocks(): bool
+    {
+        return (bool) (int) Setting::get('wording_blocks_publish', '0');
+    }
+
+    /** The failures that still block: a fact-checked ("ready") story is not held for wording rules alone. */
+    public static function blockingWording(array $fails, bool $ready): array
+    {
+        return $ready && ! self::wordingBlocks()
+            ? array_filter($fails, fn ($k) => ! self::isSoft((string) $k), ARRAY_FILTER_USE_KEY)
+            : $fails;
+    }
+
+    /** The wording rules a ready story publishes with (kept for an editor); [] when wording still blocks. */
+    public static function wordingNotes(Post $post): array
+    {
+        if ($post->review_status !== 'ready' || self::wordingBlocks()) {
+            return [];
+        }
+
+        return array_filter(self::originality($post), fn ($k) => self::isSoft((string) $k), ARRAY_FILTER_USE_KEY);
     }
 
     /** The word floor a fact-checked story must reach: $minWords less the tolerance. */

@@ -385,13 +385,15 @@ EDITOR NOTE: " . $opts['note'] : ''),
             }
             // Verified with no publishing-rule problem: done. Minor findings never block, and
             // rewriting for them (often "this is supported, no error") only cost time and words.
-            if ($fc['verdict'] === 'ready' && ! $wording) {
+            // Wording rules alone no longer hold a verified story (PublishGate::SOFT_RULES), so no AI pass for them.
+            $blocking = PublishGate::blockingWording($wording, $fc['verdict'] === 'ready');
+            if ($fc['verdict'] === 'ready' && ! $blocking) {
                 break;
             }
             // Fix passes used up. A story the fact-check has passed that only breaks a publishing (wording)
             // rule gets ONE more pass: otherwise all its research and checks were spent on a story that can
             // never publish (7 Dec: #105, #106, #112 - "ready" but held for a stock phrase or a repeated lead).
-            if ($pass > $max && ! ($max > 0 && $fc['verdict'] === 'ready' && $wording)) {
+            if ($pass > $max && ! ($max > 0 && $fc['verdict'] === 'ready' && $blocking)) {
                 break;
             }
             // needs_research is fixable ONLY when the sole problem is claims the

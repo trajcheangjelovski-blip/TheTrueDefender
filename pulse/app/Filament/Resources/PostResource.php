@@ -535,6 +535,9 @@ class PostResource extends Resource
                 Tables\Filters\Filter::make('held')
                     ->label('Held: awaiting a source')
                     ->query(fn ($query) => $query->where('status', 'draft')->where('review_status', 'needs_research')),
+                Tables\Filters\Filter::make('wording_notes')
+                    ->label('Published with wording to polish')
+                    ->query(fn ($query) => $query->where('status', 'published')->whereNotNull('research_package->wording_notes')),
                 Tables\Filters\Filter::make('seo_poor')
                     ->label('Poor SEO (<50)')
                     ->query(fn ($query) => $query->where('seo_score', '<', 50)),

@@ -30,6 +30,7 @@ class EditorialSystemTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        \App\Models\Setting::put('wording_blocks_publish', '1');   // these tests are about the wording rules themselves
         Queue::fake();                 // no social-posting / push jobs
         Http::preventStrayRequests();  // any real network call fails the test
         $this->news = Category::create(['name' => 'US News', 'slug' => 'us-news']);
