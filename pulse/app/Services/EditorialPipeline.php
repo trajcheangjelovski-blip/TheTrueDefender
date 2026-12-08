@@ -102,6 +102,9 @@ class EditorialPipeline
         if ($duplicate = $this->sameEventAlreadyCovered($post, $package)) {
             return $this->holdForResearch($post, $ai, $braveBefore, $duplicate, 'rejected');
         }
+        if ($failed = \App\Support\SameEvent::alreadyFailed($post, $package)) {
+            return $this->holdForResearch($post, $ai, $braveBefore, $failed['reason'], 'rejected');
+        }
         // Copies and syndication of one report count once (SourceRelations); then the source policy decides.
         $independent = SourcePacket::assess($sources)['sufficient'] ? max(2, \App\Support\SourceRelations::independentCount($sources)) : min(1, count($sources));
         $verification = \App\Support\SourcePolicy::decide($post, $package, $independent, $minSources, $editorApproved);

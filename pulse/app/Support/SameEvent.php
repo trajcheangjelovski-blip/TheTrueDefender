@@ -35,6 +35,37 @@ class SameEvent
     /** @return array{post: Post, reason: string}|null */
     public static function covering(Post $post, array $package): ?array
     {
+        $hit = self::find($post, $package, fn ($q) => $q->where(fn ($q) => $q->where('status', 'published')
+            ->orWhere(fn ($q) => $q->where('status', 'draft')->where('review_status', 'ready'))));
+
+        return $hit ? ['post' => $hit, 'reason' => "Same event already covered by #{$hit->id} (\"" . Str::limit($hit->title, 60)
+            . '") with no newer development.'] : null;
+    }
+
+    /**
+     * An EARLIER story about the same event (last 24 h) already failed the fact-check, and this one brings no
+     * newer development: another full run would most likely fail the same way (8 Dec: #158 -> #165 Hegseth memo,
+     * #163 -> #164 Ocasio-Cortez, 40 minutes of AI time in one hour). The earlier story keeps its own retries.
+     *
+     * @return array{post: Post, reason: string}|null
+     */
+    public static function alreadyFailed(Post $post, array $package): ?array
+    {
+        if (! (bool) (int) Setting::get('skip_failed_event_repeats', '1')) {
+            return null;
+        }
+        $hit = self::find($post, $package, fn ($q) => $q->where('status', 'draft')
+            ->whereIn('review_status', ['needs_rewrite', 'needs_research', 'manual_review'])
+            ->whereNotNull('fact_check')->where('created_at', '>=', now()->subDay())
+            ->when($post->id, fn ($q) => $q->where('id', '<', $post->id)));
+
+        return $hit ? ['post' => $hit, 'reason' => "Same event already tried as #{$hit->id} (\"" . Str::limit($hit->title, 60)
+            . "\"), which failed the fact-check ({$hit->review_status}); no newer development, so no second run."] : null;
+    }
+
+    /** The newest matching post for the same event and development, among $scope. */
+    private static function find(Post $post, array $package, \Closure $scope): ?Post
+    {
         if (! (bool) (int) Setting::get('research_verify_event_identity', '1')) {
             return null;
         }
@@ -46,8 +77,7 @@ class SameEvent
         $hasKey = $key !== '' && ! str_starts_with($key, 'undated');
 
         $candidates = Post::where('id', '!=', (int) $post->id)
-            ->where(fn ($q) => $q->where('status', 'published')
-                ->orWhere(fn ($q) => $q->where('status', 'draft')->where('review_status', 'ready')))
+            ->where($scope)
             ->where('created_at', '>=', now()->subDays(7))
             ->where(function ($q) use ($key, $hasKey, $date) {
                 if ($hasKey) {
@@ -77,8 +107,7 @@ class SameEvent
                 continue;   // the same event, but a genuinely newer development: an update is allowed
             }
 
-            return ['post' => $other, 'reason' => "Same event already covered by #{$other->id} (\"" . Str::limit($other->title, 60)
-                . '") with no newer development.'];
+            return $other;
         }
 
         return null;

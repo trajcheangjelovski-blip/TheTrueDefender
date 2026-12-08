@@ -108,6 +108,12 @@ class FactChecker
         request a new attribution only when the source changes or the reader could mistake who made a claim.
         Accurate paraphrases need not use the source's identical wording; exact wording is required
         only inside quotation marks. Do not manufacture an issue to fill the issues array.
+        Your own memory is not evidence: never flag as wrong an age, date, title, figure or spelling that a
+        source states the same way. If you believe a source itself is wrong, put it in source_conflicts, never
+        in issues or unverified. A typo or inconsistency inside the research package is not an error in the
+        article when the article matches the sources. Wording copied accurately from a source, or wording that
+        is merely ambiguous, is minor at most, never critical. If your explanation concludes that the article
+        is right, do not list the claim at all.
         Distinguish dated updates and geographic scope from contradictions. A later acreage count
         can supersede an earlier one, and a specific locality can lie within a broader named region.
         Check what the sources actually establish; flag misleading chronology or scope when present,
@@ -269,6 +275,16 @@ class FactChecker
         // lists checked claims anyway ("... This is supported. No error."), and each one cost a
         // needless fix pass that rewrote and shortened the article.
         $issues = array_values(array_filter($issues, fn ($i) => ($i['severity'] ?? '') === 'critical' || ! self::saysNoProblem((string) ($i['problem'] ?? ''))));
+        // A "critical" finding whose own explanation says the article states what a source states, or is
+        // correct, is not a block (8 Dec: "Source 2 states Ocasio-Cortez is 37. The article repeats this",
+        // "The article correctly identifies the day as Sunday"). Kept visible as minor. Code checks below are
+        // not touched.
+        foreach ($issues as $k => $i) {
+            if (($i['severity'] ?? '') === 'critical' && self::agreesWithSource((string) ($i['problem'] ?? ''))) {
+                $issues[$k]['severity'] = 'minor';
+                $issues[$k]['problem'] = trim((string) $i['problem']) . ' (Not a block: the checker\'s own explanation says the article matches a source or is correct.)';
+            }
+        }
         $issues = array_merge($issues, \App\Support\ExactQuoteVerifier::findings($bodyHtml, $sources, $issues));
         $issues = array_merge($issues, \App\Support\NamedEntityVerifier::findings($bodyHtml, $sources, $issues));
         $issues = array_merge($issues, \App\Support\NumberUnitCheck::findings($bodyHtml, $sources));
@@ -320,6 +336,17 @@ class FactChecker
 
         return $this->result($verdict, $issues, $checked, (array) ($data['source_conflicts'] ?? []),
             $unverified, [], (bool) ($data['sensitive'] ?? false), (string) ($data['summary'] ?? ''));
+    }
+
+    /** Does a critical finding's own explanation say the article states what a source states, or is correct? */
+    public static function agreesWithSource(string $problem): bool
+    {
+        return (bool) preg_match('/\b(the article (repeats|matches|mirrors|reflects) (this|that|it|the source|the phrasing|this phrasing|the wording)'
+            . '|the article and source \d+ (both )?(state|say|give|report|list)'
+            . '|the article correctly (states|identifies|reports|says|gives|attributes|places|dates|names|quotes)'
+            . '|the article (states|identifies|reports|says|gives|has|cites|attributes) [^.]{0,60}\bcorrectly'
+            . '|which matches (the )?source'
+            . '|not (an|a factual) error|not critical)/iu', $problem);
     }
 
     /** Does a finding's own explanation conclude there is nothing wrong? */
