@@ -63,7 +63,17 @@ STALE = r'''\1// Old news is not news: when even the NEWEST dated source is over
 \1\2'''
 
 def pipeline_stale(s):
-    return sub_once(r'^([ \t]*)(if \(count\(\$sources\) < \$minSources \|\| ! SourcePacket::assess)', tpl(STALE), s)
+    # Only where holdForResearch() still has the signature this call uses.
+    if not re.search(r'function holdForResearch\(Post \$post, AiClient \$ai, int \$braveBefore, string \$reason', s):
+        return None
+    for anchor in (r'^([ \t]*)(if \(count\(\$sources\) < \$minSources \|\| ! SourcePacket::assess)',
+                   r'^([ \t]*)(// ── WRITING)',
+                   r'^([ \t]*)(\$brief = \[\'title\' => \$post->title)',
+                   r'^([ \t]*)(\$draft = \$this->rewriter->writeArticle\(\$ai, \'new\')'):
+        out = sub_once(anchor, tpl(STALE), s)
+        if out is not None:
+            return out
+    return None
 
 def pipeline_loop(s):
     m = re.search(r'^([ \t]*)if \(! \$fixable \|\| \((.*?)\)\) \{', s, re.M)
@@ -154,7 +164,6 @@ def main():
 
     p = 'pulse/app/Services/'
     ok = all([
-        edit(p + 'EditorialPipeline.php', 'hold stories whose newest source is over 7 days old', pipeline_stale),
         edit(p + 'EditorialPipeline.php', 'fix pass for dates no source states (trigger)', pipeline_loop),
         edit(p + 'EditorialPipeline.php', 'fix pass for dates no source states (instructions)', pipeline_feedback),
         edit(p + 'FactChecker.php', 'calendar + date checks for the fact checker', factchecker),
@@ -162,6 +171,10 @@ def main():
         edit('pulse/app/Support/PublishGate.php', 'wrong-weekday publish rule', gate),
         edit('pulse/resources/editorial/policy.md', 'date rules in the editorial policy', policy),
     ])
+    # Optional: the old-news hold. If your local-ai pipeline is shaped differently it is skipped
+    # (the AI rules and the fact checker still flag old news as new).
+    if not edit(p + 'EditorialPipeline.php', 'hold stories whose newest source is over 7 days old', pipeline_stale):
+        report[-1] = report[-1].replace('FAILED ', 'SKIPPED') + ' (optional; your pipeline differs here)'
     print('\n'.join(report))
     if not ok:
         rollback('Some edits could not be placed in your local-ai version (see FAILED lines above). Send this output to Claude.')
