@@ -84,6 +84,35 @@ final class AiEndpoint
         });
     }
 
+    /** Tuning for THIS process only (posts:preview-writing --tuning=on|off); null = the setting. */
+    public static ?bool $tuningOverride = null;
+
+    /**
+     * News tuning for a local model (setting local_ai_tuning, off by default). When on: thinking for the checking
+     * stages only (research, fact-check, headline check), and news sampling instead of the model file's chat defaults.
+     */
+    public static function tuning(): bool
+    {
+        return self::$tuningOverride ?? (bool) (int) Setting::get('local_ai_tuning', '0');
+    }
+
+    /**
+     * Sampling for one local call, or [] to keep the model file's values. The Qwen chat defaults (temperature 0.7,
+     * presence_penalty 1.5) push the model away from words it has just used — but a news article must repeat names,
+     * numbers and quotes exactly (10 Dec 2026). Checking runs cooler than writing; a little penalty on writing
+     * guards against loops.
+     */
+    public static function sampling(bool $checking): array
+    {
+        if (! self::tuning()) {
+            return [];
+        }
+
+        return $checking
+            ? ['temperature' => 0.2, 'top_p' => 0.9, 'presence_penalty' => 0.0, 'frequency_penalty' => 0.0]
+            : ['temperature' => 0.5, 'top_p' => 0.9, 'presence_penalty' => 0.2, 'frequency_penalty' => 0.0];
+    }
+
     public static function url(string $path): string
     {
         return self::base() . '/' . ltrim($path, '/');
@@ -152,8 +181,13 @@ final class AiEndpoint
                     if (array_key_exists('model', $body) && ($model === '' || preg_match('/^(gpt-|o\d|chatgpt-|text-embedding-|dall-e|gpt-image)/i', $model))) {
                         $body['model'] = str_ends_with($path, '/embeddings') ? self::embeddingModel() : self::localModel();
                     }
-                    if (str_ends_with($path, '/chat/completions') && ! Setting::get('local_ai_thinking')) {
-                        $body['reasoning_effort'] = 'none';
+                    if (str_ends_with($path, '/chat/completions')) {
+                        // Research, fact-check and headline check ask for reasoning; the writer does not.
+                        $checking = isset($body['reasoning_effort']) && $body['reasoning_effort'] !== 'none';
+                        if (! Setting::get('local_ai_thinking') && ! ($checking && self::tuning())) {
+                            $body['reasoning_effort'] = 'none';
+                        }
+                        $body += self::sampling($checking);   // += never overrides a value the caller set
                     }
                     $json = json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
                     $request = $request->withBody(Utils::streamFor($json))

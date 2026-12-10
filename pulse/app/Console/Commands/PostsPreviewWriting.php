@@ -29,7 +29,8 @@ class PostsPreviewWriting extends Command
         {--v1 : Force the original writer (headline first) for this preview}
         {--v2 : Force writer v2 (evidence first, packaging last; App\Support\WriterV2) for this preview}
         {--writer-model= : Writing model for this preview only (e.g. gpt-5.4)}
-        {--label= : Name for this preview in its report file (side-by-side tests)}';
+        {--label= : Name for this preview in its report file (side-by-side tests)}
+        {--tuning= : on|off — local AI news tuning for this preview (App\Support\AiEndpoint::tuning)}';
 
     protected $description = 'Private writing preview: reuse recorded research, one writing call, optional fact-check, no automatic retries, SEO, images or publication.';
 
@@ -46,12 +47,18 @@ class PostsPreviewWriting extends Command
         if (filled($writerModel = $this->option('writer-model'))) {
             \App\Support\AiModels::$writerOverride = (string) $writerModel;
         }
+        if (filled($tuning = $this->option('tuning'))) {
+            \App\Support\AiEndpoint::$tuningOverride = $tuning === 'on';
+        }
+        $local = \App\Support\AiEndpoint::isLocal();
         if ($this->option('packets')) {
             return $this->fromPackets($post, $pipeline, $writer);
         }
-        $model = \App\Support\AiModels::writer();
-        $checkModel = \App\Support\AiModels::factCheck();
+        // On a local AI server every OpenAI model name is answered by the local model (AiEndpoint).
+        $model = $local ? \App\Support\AiEndpoint::localModel() . ' (local)' : \App\Support\AiModels::writer();
+        $checkModel = $local ? $model : \App\Support\AiModels::factCheck();
         $this->info("Preview writer: {$model} (" . (\App\Support\WriterV2::enabled() ? 'v2' : 'v1') . ', policy v' . EditorialPolicy::version()
+            . ($local ? ', tuning ' . (\App\Support\AiEndpoint::tuning() ? 'on' : 'off') : '')
             . "); fact-checker: {$checkModel}. No article will be saved or published.");
 
         // No new search: recordedEvidence reuses the normal page cache. Three
@@ -63,7 +70,8 @@ class PostsPreviewWriting extends Command
         }
         // The research desk's package, as the live writer gets it (when the article has one).
         $research = is_array($post->research_package) && ! empty($post->research_package['event']) ? $post->research_package : null;
-        $ai = new AiClient(maxCalls: $this->option('check') ? 2 : 1, maxCompletionTokens: 5000, maxInputBytes: 120000);
+        // No output cap on a local server: it costs nothing, and the check's thinking needs room (model file: 8192).
+        $ai = new AiClient(maxCalls: $this->option('check') ? 2 : 1, maxCompletionTokens: $local ? null : 5000, maxInputBytes: 120000);
         $draft = $writer->writeArticle($ai, 'new', [
             'title' => $post->title, 'category' => $post->category?->name ?? 'News',
             'sources' => $sources, 'research' => $research,
@@ -85,6 +93,8 @@ class PostsPreviewWriting extends Command
         $report = [
             'preview_only' => true, 'based_on_post' => $post->id, 'created_at' => now()->toIso8601String(), 'label' => $this->option('label'),
             'writer_version' => \App\Support\WriterV2::enabled() ? 'v2' : 'v1', 'with_research_package' => $research !== null,
+            'ai_server' => \App\Support\AiEndpoint::base(), 'local_tuning' => $local ? \App\Support\AiEndpoint::tuning() : null,
+            'seconds' => defined('LARAVEL_START') ? round(microtime(true) - LARAVEL_START, 1) : null,
             'policy_version' => EditorialPolicy::version(), 'model' => $model, 'fact_check_model' => $checkModel,
             'feedback' => $this->option('feedback'), 'draft' => $draft, 'fact_check' => $check,
             'quality_findings' => $probe ? PublishGate::originality($probe) : ['empty' => 'Writer returned no usable preview.'],
