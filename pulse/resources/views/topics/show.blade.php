@@ -10,7 +10,7 @@
 @endunless
 <script type="application/ld+json">
 {!! json_encode([
-    '@context' => 'https://schema.org',
+    '@@context' => 'https://schema.org',
     '@type' => 'CollectionPage',
     'name' => $tag->name,
     'description' => $tag->description ?: ('Latest ' . $tag->name . ' coverage.'),

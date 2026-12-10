@@ -117,6 +117,12 @@ class EditorialPipeline
             return $this->holdForResearch($post, $ai, $braveBefore, 'after removing sources about other incidents, too few independent sources remain');
         }
 
+        // Old news is not news: when even the NEWEST dated source is over a week old, hold it
+        // (an Oct. 31 story ran as new on Dec. 7). Setting max_source_age_days, 0 = off.
+        $maxSourceDays = (float) \App\Models\Setting::get('max_source_age_days', 7);
+        if ($maxSourceDays > 0 && ($age = \App\Support\DraftCheck::newestSourceAgeDays($sources)) !== null && $age > $maxSourceDays) {
+            return $this->holdForResearch($post, $ai, $braveBefore, sprintf('the newest source is %.0f days old (limit %s days): old news must not be published as new', $age, rtrim(rtrim(number_format($maxSourceDays, 1), '0'), '.')));
+        }
         // ── WRITING (gpt-5.4-mini) from the verified package ──
         // A trusted outlet's story is always written: from what it and the other kept outlets report, with a
         // headline that claims no more than that (never held as "needs reporting" for missing extras).
@@ -407,7 +413,10 @@ EDITOR NOTE: " . $opts['note'] : ''),
             $unverifiedOnly = FactChecker::onlyUnverified($fc);
             $fixable = in_array($fc['verdict'], ['ready', 'needs_rewrite'], true) || $unverifiedOnly;
 
-            if (! $fixable || (! $fc['issues'] && ! $wording && ! $unverifiedOnly)) {
+            // Dates no source states (e.g. "Friday, Nov. 27" when the source says Nov. 25) get one fix pass even on a "ready" draft.
+            $dateFlags = empty($dateFlagsChecked) ? \App\Support\DraftCheck::unsupportedDates($draft['body'], $sources) : [];
+            $dateFlagsChecked = true;
+            if (! $fixable || (! $fc['issues'] && ! $wording && ! $unverifiedOnly && ! $dateFlags)) {
                 break;
             }
             // Headline only (8 Dec 2026, #174): when every blocking finding is about the headline, write a new
@@ -435,6 +444,11 @@ EDITOR NOTE: " . $opts['note'] : ''),
             $feedback = '';
             foreach ($wording as $msg) {
                 $feedback .= "- [MUST FIX — publishing rule] {$msg} Rewrite that sentence so the problem is gone entirely.\n";
+            }
+            // Dates no source states: use the date the source gives for that event, or remove it.
+            foreach ($dateFlags ?? [] as $date) {
+                $feedback .= "- [CHECK DATE] \"{$date}\" does not appear in any source. Find the event it belongs to and use the date the source gives FOR THAT EVENT; "
+                    . "if the source gives only a weekday, count it from that source's publication date with the DATE CONTEXT calendar, or write the weekday alone. Never move a date from another event in the story.\n";
             }
             $feedback .= FactChecker::feedback($fc);
             $feedback .= ($feedback !== '' ? "\n" : '') . FactChecker::unverifiedFeedback($fc);

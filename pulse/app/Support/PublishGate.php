@@ -371,6 +371,12 @@ class PublishGate
             $fails['rhetorical-question'] = 'Uses rhetorical questions outside quotations.';
         }
 
+        // A weekday that does not match its date is a factual error a calendar settles (policy section 2).
+        if ($bad = \App\Support\DraftCheck::wrongWeekdays((string) $post->body . ' ' . $post->excerpt, $post->published_at)) {
+            $fails['wrong-weekday'] = 'Weekday does not match the date: ' . implode('; ', array_slice($bad, 0, 3))
+                . '. Check the date in the sources and use the weekday from the DATE CONTEXT calendar, or write the date without a weekday.';
+        }
+
         return $fails;
     }
 

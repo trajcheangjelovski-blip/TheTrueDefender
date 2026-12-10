@@ -13,13 +13,14 @@
 @push('head')
 <script type="application/ld+json">
 {!! json_encode([
-    '@context' => 'https://schema.org',
+    '@@context' => 'https://schema.org',
     '@type' => 'NewsArticle',
     'headline' => $post->title,
     'description' => $post->meta_description ?: $post->excerpt,
     'image' => $post->featured_image ? [asset('storage/' . $post->featured_image)] : [],
-    'datePublished' => optional($post->published_at)->toIso8601String(),
-    'dateModified' => optional($post->updated_at)->toIso8601String(),
+    // Same calendar day as the byline: New York time, with its offset (was UTC, so evening posts showed the next day in Google).
+    'datePublished' => optional($post->published_at)?->copy()->timezone(config('app.display_timezone'))->toIso8601String(),
+    'dateModified' => optional($post->content_updated_at ?? $post->published_at)?->copy()->timezone(config('app.display_timezone'))->toIso8601String(),
     'author' => $post->public_author_is_person
         ? array_filter([
             '@type' => 'Person',
@@ -101,7 +102,11 @@
           <span class="avatar" style="background:linear-gradient(135deg, {{ $color }}, #1a1030)">{{ strtoupper($initials) }}</span>
           <a class="article-author" href="{{ $post->public_author_url }}" style="color:inherit" rel="author">{{ $post->public_author }}@if($post->public_author_title) <span style="opacity:.6">— {{ $post->public_author_title }}</span>@endif</a>
           <span class="dot">·</span>
-          <span>{{ optional($post->published_at)?->timezone(config('app.display_timezone'))->format('M j, Y') }}</span>
+          <span>{{ optional($post->published_at)?->copy()->timezone(config('app.display_timezone'))->format('M j, Y') }}</span>
+          @if($post->content_updated_at)
+            <span class="dot">·</span>
+            <span class="article-updated">Updated {{ $post->content_updated_at->copy()->timezone(config('app.display_timezone'))->format('M j, Y g:i A T') }}</span>
+          @endif
           <span class="dot">·</span>
           <span>{{ $post->reading_minutes }} min read</span>
           @if($post->allow_comments)

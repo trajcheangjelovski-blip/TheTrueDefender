@@ -231,7 +231,15 @@ class FactChecker
         allegations against named people.
         SYS;
 
-        $user = "HEADLINE: {$title}\n\n" . (trim($excerpt) !== '' ? 'SUMMARY: ' . trim(strip_tags($excerpt)) . "\n\n" : '')
+        $user = \App\Support\DateContext::block() . "\n\nDATE CHECKS: verify every weekday written next to a date against the "
+            . 'CALENDAR above (or, for older dates, the source) and flag a mismatch as critical (fix: the correct weekday, or remove it). '
+            . 'Flag as critical "today", "yesterday", "this week" or similar that is not true relative to TODAY, and a headline or lead '
+            . 'that presents as new a development whose newest source is more than 7 days before TODAY. Flag as critical a date '
+            . 'that belongs to a different event in the sources (e.g. the death date given as the attack date), a source weekday '
+            . 'resolved to the wrong calendar date (count it from that source\'s publication date), a wrong year, and any specific '
+            . 'date no source states. These checks use the calendar, not your own knowledge; every other fact is still judged '
+            . 'against the SOURCE EXCERPTS only.'
+            . "\n\nHEADLINE: {$title}\n\n" . (trim($excerpt) !== '' ? 'SUMMARY: ' . trim(strip_tags($excerpt)) . "\n\n" : '')
             . "ARTICLE:\n" . Str::limit($article, 9000, '')
             . ($research ? "\n\n=== RESEARCH PACKAGE (event identity) ===\n" . \App\Services\ResearchAnalyst::identityBlock($research) . \App\Services\ResearchAnalyst::developingBlock($research) : '')
             . "\n\n=== SOURCE EXCERPTS ==={$evidence}"

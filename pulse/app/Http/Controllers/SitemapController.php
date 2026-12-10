@@ -51,7 +51,7 @@ class SitemapController extends Controller
                     . '<news:news><news:publication>'
                     . '<news:name>' . e($name) . '</news:name>'
                     . '<news:language>en</news:language></news:publication>'
-                    . '<news:publication_date>' . $p->published_at->toAtomString() . '</news:publication_date>'
+                    . '<news:publication_date>' . $p->published_at->copy()->timezone(config('app.display_timezone'))->toAtomString() . '</news:publication_date>'
                     . '<news:title>' . e($p->title) . '</news:title>'
                     . '</news:news></url>';
             }
@@ -65,7 +65,7 @@ class SitemapController extends Controller
     private function url(string $loc, $lastmod, string $freq, string $priority): string
     {
         return '<url><loc>' . e($loc) . '</loc>'
-            . ($lastmod ? '<lastmod>' . $lastmod->toAtomString() . '</lastmod>' : '')
+            . ($lastmod ? '<lastmod>' . $lastmod->copy()->timezone(config('app.display_timezone'))->toAtomString() . '</lastmod>' : '')
             . '<changefreq>' . $freq . '</changefreq><priority>' . $priority . '</priority></url>';
     }
 

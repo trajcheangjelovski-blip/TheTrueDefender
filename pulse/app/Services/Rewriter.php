@@ -483,7 +483,7 @@ class Rewriter
             . "- change_summary: one or two sentences on what you changed and why (revision/fix modes; otherwise \"\").\n"
             . $this->recentPhrasingToAvoid();
 
-        $user = $task . "\n\nWORKING HEADLINE: " . ($brief['title'] ?? '') . "\nSECTION: " . ($brief['category'] ?? 'news')
+        $user = \App\Support\DateContext::block() . "\n\n" . $task . "\n\nWORKING HEADLINE: " . ($brief['title'] ?? '') . "\nSECTION: " . ($brief['category'] ?? 'news')
             . "\n\n" . \App\Support\NewsCalendar::block();
         // The research desk's VERIFIED package (gpt-5.4): the writer works from it rather than
         // researching on its own — facts, dates, quotes and the angle come from here, and the
