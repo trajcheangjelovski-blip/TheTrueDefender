@@ -22,7 +22,7 @@ class Post extends Model
         'is_breaking', 'breaking_until', 'is_trending', 'trending_until', 'is_developing',
         'allow_comments', 'fix_attempts', 'editorial_score', 'queued_at', 'sources', 'web_researched_at',
         'policy_version', 'story_type', 'review_status', 'fact_check', 'ai_usage', 'source_published_at', 'coverage_outlets',
-        'research_package', 'event_key', 'event_date',
+        'research_package', 'event_key', 'event_date', 'content_updated_at',
     ];
 
     protected $casts = [
@@ -36,6 +36,7 @@ class Post extends Model
         'trending_until' => 'datetime',
         'is_developing' => 'boolean',
         'published_at' => 'datetime',
+        'content_updated_at' => 'datetime',
         'push_notified_at' => 'datetime',
         'social_posted_at' => 'datetime',
         'views' => 'integer',
@@ -83,6 +84,13 @@ class Post extends Model
         }
         if ($this->isDirty('body')) {
             $this->body = $sections::strip($this->body, $opinion);
+        }
+
+        // Readers see "Updated <date>" when a live article's text changes after publication.
+        if ($this->exists && $this->getOriginal('status') === 'published' && $this->status === 'published'
+            && $this->published_at && $this->published_at->lt(now()->subMinutes(30))
+            && ($this->isDirty('body') || $this->isDirty('title')) && ! $this->isDirty('content_updated_at')) {
+            $this->content_updated_at = now();
         }
 
         if ($this->status === 'published' && ($this->isDirty('body') || $this->isDirty('status'))) {

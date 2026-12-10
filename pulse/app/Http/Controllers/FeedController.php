@@ -42,7 +42,7 @@ class FeedController extends Controller
                     . '<link>' . e($url) . '</link>'
                     . '<guid isPermaLink="true">' . e($url) . '</guid>'
                     . ($p->category ? '<category>' . e($p->category->name) . '</category>' : '')
-                    . '<pubDate>' . $p->published_at->toRfc822String() . '</pubDate>'
+                    . '<pubDate>' . $p->published_at->copy()->timezone(config('app.display_timezone'))->toRfc822String() . '</pubDate>'
                     . '<description><![CDATA[' . $desc . ']]></description>'
                     . ($img
                         ? '<enclosure url="' . e($img) . '" type="image/jpeg" length="0" />'

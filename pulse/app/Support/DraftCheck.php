@@ -23,6 +23,76 @@ class DraftCheck
         return array_values($out);
     }
 
+    private const WEEKDAY = '(Mon(?:day)?|Tue(?:s|sday)?|Wed(?:nesday)?|Thu(?:rs|rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?)\\.?';
+
+    /**
+     * Weekday + date pairs that do not match the real calendar, e.g. "Tuesday, December 2"
+     * when Dec. 2, 2026 was a Wednesday. Without a written year, the year that puts the
+     * date closest to $ref is used. Pure arithmetic: no evidence or model needed.
+     *
+     * @return array<int,string> messages like 'Tuesday, December 2 (Dec. 2, 2026 is a Wednesday)'
+     */
+    public static function wrongWeekdays(string $html, ?\DateTimeInterface $ref = null): array
+    {
+        $text = html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $ref = \Illuminate\Support\Carbon::instance($ref ?? now())->setTimezone(DateContext::timezone())->startOfDay();
+        $w = self::WEEKDAY;
+        $m = self::MONTH;
+        $out = [];
+        // "Tuesday, December 2", "Tuesday (Dec. 2)", "Tuesday Dec. 2, 2026", "Tuesday, 2 December"
+        preg_match_all("/\\b{$w},?\\s*\\(?\\s*(?:{$m}\\s+(\\d{1,2})|(\\d{1,2})\\s+{$m})(?:st|nd|rd|th)?\\b(?:,?\\s+(20\\d\\d))?/iu", $text, $all, PREG_SET_ORDER);
+        foreach ($all as $x) {
+            $monthName = ($x[2] ?? '') !== '' ? $x[2] : ($x[5] ?? '');
+            $day = (int) (($x[3] ?? '') !== '' ? $x[3] : ($x[4] ?? 0));
+            $month = (int) date('n', strtotime('1 ' . substr($monthName, 0, 3) . ' 2000'));
+            if (! $month || $day < 1 || $day > 31) {
+                continue;
+            }
+            $date = null;
+            if (! empty($x[6])) {
+                $date = checkdate($month, $day, (int) $x[6]) ? \Illuminate\Support\Carbon::create((int) $x[6], $month, $day, 0, 0, 0, DateContext::timezone()) : null;
+            } else {
+                foreach ([$ref->year - 1, $ref->year, $ref->year + 1] as $y) {
+                    if (! checkdate($month, $day, $y)) {
+                        continue;
+                    }
+                    $c = \Illuminate\Support\Carbon::create($y, $month, $day, 0, 0, 0, DateContext::timezone());
+                    if (! $date || abs($c->diffInDays($ref, false)) < abs($date->diffInDays($ref, false))) {
+                        $date = $c;
+                    }
+                }
+            }
+            if (! $date) {
+                continue;
+            }
+            $written = strtolower(substr($x[1], 0, 3));
+            if ($written !== strtolower($date->format('D'))) {
+                $out[] = trim($x[0]) . ' (' . $date->format('M. j, Y') . ' is a ' . $date->format('l') . ')';
+            }
+        }
+
+        return array_values(array_unique($out));
+    }
+
+    /**
+     * Age in days of the NEWEST dated source, or null when no source has a date.
+     * A story whose newest source is a week old is not news (an Oct. 31 story ran as new on Dec. 7).
+     */
+    public static function newestSourceAgeDays(array $packets, ?\DateTimeInterface $ref = null): ?float
+    {
+        $newest = null;
+        foreach ($packets as $p) {
+            foreach (array_filter([$p['published_at'] ?? null, $p['modified_at'] ?? null]) as $raw) {
+                $t = strtotime((string) $raw);
+                if ($t !== false && ($newest === null || $t > $newest)) {
+                    $newest = $t;
+                }
+            }
+        }
+
+        return $newest === null ? null : (($ref ?? now())->getTimestamp() - $newest) / 86400;
+    }
+
     /** Packets with a URL exist but the article links to none of them (the policy asks for the exact source beside each claim). */
     public static function missingLinks(string $bodyHtml, array $packets): bool
     {

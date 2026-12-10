@@ -151,7 +151,8 @@ class PublicSourceSectionsTest extends TestCase
         $response->assertOk()->assertDontSee('article-sources', false)->assertDontSee('>Sources</h', false)
             ->assertSee('https://county.gov/notice', false)->assertSee('Inspectors will return Monday.')
             ->assertSee('<link rel="canonical" href="' . route('post.show', $post), false)
-            ->assertSee('Bridge reopened')->assertSee('2026-01-01T12:00:00', false);
+            ->assertSee('Bridge reopened')->assertSee('2026-01-01T07:00:00-05:00', false)  // JSON-LD dates in New York time, like the byline
+            ->assertSee('"@context":"https://schema.org"', false)->assertDontSee('$__contextArgs', false);
         $this->assertEquals($before, $post->fresh()->only(array_keys($before)));
     }
 
