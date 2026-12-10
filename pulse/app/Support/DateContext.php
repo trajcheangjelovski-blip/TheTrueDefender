@@ -40,7 +40,10 @@ class DateContext
             . 'DATE RULES: write a weekday next to a date only if this calendar (or, for older dates, the source) '
             . 'gives that exact pairing; when unsure, write the date alone ("Dec. 2"). Use "today", "yesterday" or '
             . '"this week" only when it is true relative to TODAY above. A source\'s publication date is not the date '
-            . 'of the event it describes. A development first reported more than 7 days before TODAY is background: '
+            . 'of the event it describes. Keep every date with its own event: never move a weekday or date from one event '
+            . '(an attack, a death, a filing, a deadline) to another. A source\'s bare weekday ("on Friday") is counted from '
+            . 'THAT SOURCE\'s publication date, past or coming as its tense says; if unsure, write the weekday alone. '
+            . 'Keep each year with its event ("died Nov. 13, 2025"; "filed Nov. 23" this year). A development first reported more than 7 days before TODAY is background: '
             . 'give its date and never present it as new.';
     }
 }

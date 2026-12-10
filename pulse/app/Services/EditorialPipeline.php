@@ -292,7 +292,9 @@ EDITOR NOTE: " . $opts['note'] : ''),
             $unverifiedOnly = FactChecker::onlyUnverified($fc);
             $fixable = in_array($fc['verdict'], ['ready', 'needs_rewrite'], true) || $unverifiedOnly;
 
-            if (! $fixable || (! $fc['issues'] && ! $wording && ! $unverifiedOnly)) {
+            // Dates no source states (e.g. "Friday, Nov. 27" when the source says Nov. 25) get one fix pass even on a "ready" draft.
+            $dateFlags = $pass === 1 ? \App\Support\DraftCheck::unsupportedDates($draft['body'], $sources) : [];
+            if (! $fixable || (! $fc['issues'] && ! $wording && ! $unverifiedOnly && ! $dateFlags)) {
                 break;
             }
 
@@ -303,8 +305,9 @@ EDITOR NOTE: " . $opts['note'] : ''),
                 $feedback .= "- [MUST FIX — publishing rule] {$msg} Rewrite that sentence so the problem is gone entirely.\n";
             }
             // Dates no source states (e.g. a vote date inferred from a publication date): verify or remove.
-            foreach (\App\Support\DraftCheck::unsupportedDates($draft['body'], $sources) as $date) {
-                $feedback .= "- [CHECK DATE] \"{$date}\" does not appear in any source. Use the date a source states, or remove it.\n";
+            foreach ($dateFlags as $date) {
+                $feedback .= "- [CHECK DATE] \"{$date}\" does not appear in any source. Find the event it belongs to and use the date the source gives FOR THAT EVENT; "
+                    . "if the source gives only a weekday, count it from that source's publication date with the DATE CONTEXT calendar, or write the weekday alone. Never move a date from another event in the story.\n";
             }
             $feedback .= FactChecker::feedback($fc);
             $feedback .= ($feedback !== '' ? "\n" : '') . FactChecker::unverifiedFeedback($fc);
