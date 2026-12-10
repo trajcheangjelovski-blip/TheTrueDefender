@@ -143,6 +143,19 @@ class EditorialPipeline
         // ── INDEPENDENT FACT-CHECK (gpt-5.4) against the sources and the package ──
         [$draft, $fc] = $this->checkAndFix($ai, $draft, $sources, null, $post, $package);
 
+        if (config('services.openai.editor_enabled') && $fc['verdict'] === 'ready') {
+            try {
+                $before = $draft;
+                $draft = app(SourceEditor::class)->edit($ai, $draft, $sources);
+            } catch (\UnexpectedValueException $e) {
+                return $this->holdForResearch($post, $ai, $braveBefore, 'OpenAI editor: ' . $e->getMessage(), 'manual_review');
+            }
+            if ($draft !== $before) {
+                $fc = $this->checker->check($ai, $draft['headline'], $draft['body'], $sources, null, false, $package,
+                    (string) ($draft['excerpt'] ?? ''), (string) ($draft['social_text'] ?? ''));
+            }
+        }
+
         $finalBody = \App\Support\SourcePolicy::nameOutlet($draft['body'], $verification);
         // FAQs: under writer v2 they are written with the article from its finished body; otherwise they date from
         // the first quick rewrite at ingest. Either way only answers the checked body supports are kept.
@@ -1015,7 +1028,7 @@ EDITOR NOTE: " . $opts['note'] : ''),
 
         // The originating report first (fall back to our draft's own text if the page is gone).
         if (filled($post->source_url)) {
-            $add($post->source_url, $post->status === 'draft' ? strip_tags((string) $post->body) : null);
+            $add($post->source_url, $post->status === 'draft' && ! config('services.openai.editor_enabled') ? strip_tags((string) $post->body) : null);
         }
         // Sources already recorded on the post.
         foreach ((array) $post->sources as $s) {

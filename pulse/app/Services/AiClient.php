@@ -88,7 +88,8 @@ class AiClient
                 return null;
             }
         }
-        $key = \App\Support\AiEndpoint::key();
+        $editor = $stage === 'openai_source_editor';
+        $key = $editor ? config('services.openai.editor_key') : \App\Support\AiEndpoint::key();
         if (blank($key)) {
             $this->lastError = 'no OpenAI key configured';
 
@@ -100,14 +101,15 @@ class AiClient
             $this->attempts++;
             \App\Support\AiEndpoint::timeLimit($timeout + 30);
             $response = Http::withToken(trim($key))->timeout($timeout)
-                ->retry($this->maxCalls === null ? 2 : 1, 1500, \App\Support\OpenAiRetry::when(), throw: false)
+                ->retry(! $editor && $this->maxCalls === null ? 2 : 1, 1500, \App\Support\OpenAiRetry::when(), throw: false)
+                ->withOptions($editor ? ['allow_redirects' => false] : [])
                 ->acceptJson()
-                ->post(\App\Support\AiEndpoint::url('chat/completions'), [
+                ->post($editor ? \App\Support\AiEndpoint::OPENAI . '/chat/completions' : \App\Support\AiEndpoint::url('chat/completions'), [
                     'model' => $model,
                     // GPT-5.x reasoning models: research / fact-check send an effort level
                     // (verified against Chat Completions 2026-10-19); the writer sends none.
                     ...($reasoningEffort ? ['reasoning_effort' => $reasoningEffort] : []),
-                    ...($this->maxCompletionTokens === null ? [] : ['max_completion_tokens' => $this->maxCompletionTokens]),
+                    ...($editor ? ['max_completion_tokens' => 2200, 'store' => false] : ($this->maxCompletionTokens === null ? [] : ['max_completion_tokens' => $this->maxCompletionTokens])),
                     'messages' => [
                         ['role' => 'system', 'content' => $system],
                         ['role' => 'user', 'content' => $user],
