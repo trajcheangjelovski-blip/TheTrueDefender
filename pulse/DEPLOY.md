@@ -141,3 +141,35 @@ The admin shows an **SEO score** for every post and page, and (once connected) t
 - **Immutable-image alternative:** for CI/CD you can bake code into the image
   (add `COPY . .` + `composer install` to the Dockerfile and drop the code bind
   mounts) instead of the git-pull flow above.
+
+### Source-backed OpenAI editing on the local-ai branch
+
+Keep your existing Ollama endpoint, search provider and image settings. Put the dedicated editor
+key in the deployment environment (`pulse/.env` for Compose). This key goes to OpenAI only.
+
+```dotenv
+PULSE_OPENAI_EDITOR_ENABLED=false
+PULSE_OPENAI_EDITOR_MODEL=gpt-5.4-mini
+PULSE_OPENAI_EDITOR_KEY=
+```
+
+After deploying the code and loading the new environment into the containers, run
+`php artisan posts:preview-editor ARTICLE_ID` inside the application container. It reads the
+article and its recorded sources, prints changed fields and token usage, and does not save.
+The preview makes a paid request even with automatic editing off. On an older article it uses
+source pages as available today; it is not a reconstruction of what was known at publication.
+
+Set `PULSE_OPENAI_EDITOR_ENABLED=true` and recreate the services that run the app, scheduler
+and queues to enable editing for newly synthesized news. Refresh cached Laravel configuration
+if enabled. Regular and breaking synthesis share this path. Only locally approved drafts enter
+the editor. It receives the selected source passages and draft text. Proposed corrections
+must match the draft and quote a supplied passage. Deletions need no citation. Changes run
+through the independent fact-check before the usual publication and image workflow.
+Missing credentials, unavailable service, conflicting evidence, and unusable edits leave a
+manual-review hold. The stored research package records the reason. Existing ready drafts and
+published articles are not automatically backfilled. Manual publication is separate.
+
+Each eligible synthesis attempt makes at most one editor request, with a 48 KB draft-and-source
+payload limit and a 2,200-token completion cap. Reprocessing an article is a new attempt.
+The article's AI usage records the editor separately under `by_stage.openai_source_editor`.
+To turn off paid editing, set the flag to false and reload the same services.

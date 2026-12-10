@@ -39,6 +39,9 @@ return [
     // with a safe stub rewriter until you're ready to enable live rewriting.
     'openai' => [
         'key' => env('OPENAI_API_KEY'),
+        'editor_enabled' => env('PULSE_OPENAI_EDITOR_ENABLED', false),
+        'editor_key' => env('PULSE_OPENAI_EDITOR_KEY'),
+        'editor_model' => env('PULSE_OPENAI_EDITOR_MODEL', 'gpt-5.4-mini'),
         // OpenAI-compatible server. Default OpenAI; local Ollama: http://host.docker.internal:11434/v1
         'base_url' => env('PULSE_AI_BASE_URL', 'https://api.openai.com/v1'),
         'local_model' => env('PULSE_AI_LOCAL_MODEL', 'qwen3.5:9b-q8_0'),
