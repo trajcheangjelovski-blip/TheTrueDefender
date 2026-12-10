@@ -1,5 +1,5 @@
 ---
-version: 2026.10.19-5
+version: 2026.12.10-1
 ---
 # TheTrueDefender Editorial Policy
 
@@ -41,6 +41,11 @@ medical, legal or financial advice or predict election outcomes.
 - Keep the chronology straight. An article's publication date does not establish an event date.
   Convert relative dates only when the source context unambiguously establishes the date; otherwise
   retain a clear source-relative description or flag the missing date. Never guess a timezone.
+- Never work out a weekday yourself. Write a weekday next to a date only when the DATE CONTEXT calendar
+  (or, for older dates, the source) gives that exact pairing; when unsure, write the date alone ("Dec. 2").
+  Use "today", "yesterday", "this week" and similar only when true relative to the stated TODAY.
+- A development whose newest report is more than 7 days old is background, not news: give its date and
+  never present it as new in the headline, excerpt or lead.
 - Compare every quantity WITH its unit and the transaction, period or population it describes. Gallons,
   barrels, liters and metric tons are different measures; gross and net, estimates and exact figures,
   and quantities from separate transactions are not interchangeable. Never convert one unit into another

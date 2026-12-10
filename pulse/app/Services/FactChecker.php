@@ -183,7 +183,14 @@ class FactChecker
         allegations against named people.
         SYS;
 
-        $user = "HEADLINE: {$title}\n\nARTICLE:\n" . Str::limit($article, 9000, '')
+        // Today's date and a weekday calendar: the checker verifies weekdays and "today"/"yesterday"
+        // against real dates instead of trusting the writer's arithmetic.
+        $user = \App\Support\DateContext::block() . "\n\nDATE CHECKS: verify every weekday written next to a date against the "
+            . 'CALENDAR above (or, for older dates, the source) and flag a mismatch as critical (fix: the correct weekday, or remove it). '
+            . 'Flag as critical "today", "yesterday", "this week" or similar that is not true relative to TODAY, and a headline or lead '
+            . 'that presents as new a development whose newest source is more than 7 days before TODAY. These checks use the calendar, '
+            . 'not your own knowledge; every other fact is still judged against the SOURCE EXCERPTS only.'
+            . "\n\nHEADLINE: {$title}\n\nARTICLE:\n" . Str::limit($article, 9000, '')
             . ($research ? "\n\n=== RESEARCH PACKAGE (event identity) ===\n" . \App\Services\ResearchAnalyst::identityBlock($research) . \App\Services\ResearchAnalyst::developingBlock($research) : '')
             . "\n\n=== SOURCE EXCERPTS ==={$evidence}";
 
