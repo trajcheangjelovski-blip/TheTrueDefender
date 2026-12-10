@@ -21,7 +21,12 @@ class SocialCaptionService
             return $post->social_text;
         }
 
-        $caption = $this->generate($post) ?: Str::limit(strip_tags($post->excerpt ?: $post->title), 180, '');
+        // Never cut a sentence (10 Dec 2026: posts went out as "Gov." and cut mid-word): whole sentences of the
+        // summary that fit, otherwise the headline.
+        $caption = $this->generate($post);
+        if (\App\Support\EditorialStandards::socialTextProblem($caption) !== null) {
+            $caption = \App\Support\EditorialStandards::sentencesWithin((string) $post->excerpt, 180) ?: Str::limit(strip_tags((string) $post->title), 180, '');
+        }
 
         // Cache it on the post so we don't regenerate on every channel/retry.
         $post->forceFill(['social_text' => $caption])->saveQuietly();
@@ -46,9 +51,11 @@ class SocialCaptionService
                     'model' => Setting::get('openai_model', config('services.openai.model')),
                     'messages' => [
                         ['role' => 'system', 'content' =>
-                            'Write ONE punchy social-media caption (max 180 characters) to promote this news '
-                            . 'article and make people want to click. No hashtags, no URL, no quotation marks; '
-                            . 'at most one emoji. State only what the headline and summary state. ' . \App\Services\HeadlineGuard::TERM_RULE
+                            'Write ONE social-media post (one or two complete sentences, max 180 characters) that states '
+                            . 'this news accurately in a natural voice. No clickbait, no question, no curiosity gap, no hashtags, '
+                            . 'no URL, no quotation marks. No emoji on stories about deaths, injuries, crime, abuse or minors; '
+                            . 'otherwise at most one. State only what the headline and summary state, and keep their qualifiers '
+                            . '("reportedly", "alleged", "proposed"). ' . \App\Services\HeadlineGuard::TERM_RULE
                             . ' Return only the caption text.'],
                         ['role' => 'user', 'content' =>
                             'HEADLINE: ' . $post->title . "\n\n" . Str::limit(strip_tags($post->excerpt ?? ''), 400, '')],

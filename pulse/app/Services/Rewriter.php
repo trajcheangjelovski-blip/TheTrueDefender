@@ -461,6 +461,7 @@ class Rewriter
         };
 
         $withTakeaways = \App\Support\ArticleSections::takeawaysEnabled();
+        $v2 = \App\Support\WriterV2::enabled();
 
         $system = \App\Support\EditorialPolicy::forPrompt()
             . "\n\n" . self::STRICT_SPECIFICS
@@ -470,9 +471,10 @@ class Rewriter
                 ? "- status: \"ready\", or \"needs_reporting\" when the evidence cannot support a credible article (policy section 11). With needs_reporting, body is \"\" and reporting_gaps lists the specific gaps.\n"
                 : "- status: \"ready\". This story is confirmed by the outlets in the research: write the article from what they report, at whatever length the verified material supports. Never return an empty body.\n")
             . "- reporting_gaps: facts or conflicts an editor must resolve (also for a ready draft); otherwise [].\n"
+            . ($v2 ? \App\Support\WriterV2::OUTPUT_RULES . "\nBODY:\n" : '')
             . "- body: valid HTML using <p>, optional <h2> (zero to four, specific to this story), and discreet inline <a> links using exact research URLs only. Preserve useful existing attribution and links. Never add a source-list section.\n"
-            . "- headline: accurate and specific, roughly 50–75 characters, no clickbait. " . \App\Services\HeadlineGuard::TERM_RULE . "\n"
-            . "- excerpt: one or two sentences (under 300 characters) stating the most important fact.\n"
+            . ($v2 ? '- headline (see above): ' . \App\Services\HeadlineGuard::TERM_RULE . "\n" : "- headline: accurate and specific, roughly 50–75 characters, no clickbait. " . \App\Services\HeadlineGuard::TERM_RULE . "\n"
+            . "- excerpt: one or two sentences (under 300 characters) stating the most important fact.\n")
             . ($withTakeaways
                 ? "- takeaways: for an article of roughly 550+ words with several distinct developments, two to four short, specific bullets; for a short or single-event story, none. Never pad to a number.\n"
                 : '')
@@ -522,14 +524,36 @@ class Rewriter
         }
 
         $stage = match ($mode) { 'fix' => 'article_fix', 'revision' => 'article_revision', default => 'article_write' };
-        $data = $ai->json($stage, $system, $user, [
+        // Structured output is generated in schema order. v2: the newest development first, then the body, and the
+        // headline, summary, social post and FAQs last, written from the finished body (WriterV2).
+        $head = [
             'status' => ['type' => 'string', 'enum' => $canRefuse ? ['ready', 'needs_reporting'] : ['ready']],
             'reporting_gaps' => ['type' => 'array', 'items' => ['type' => 'string']],
+        ];
+        $articleFields = $v2 ? [
+            'newest_development' => ['type' => 'object', 'properties' => [
+                'what' => ['type' => 'string'], 'when' => ['type' => 'string'],
+                'confirmed_by' => ['type' => 'string'], 'evidence' => ['type' => 'string'],
+            ], 'required' => ['what', 'when', 'confirmed_by', 'evidence'], 'additionalProperties' => false],
+            'story_type' => ['type' => 'string', 'enum' => ['breaking', 'political', 'crime', 'world', 'explainer', 'human_interest', 'opinion']],
+            'body' => ['type' => 'string'],
+            'headline' => ['type' => 'string'],
+            'excerpt' => ['type' => 'string'],
+            'social_text' => ['type' => 'string'],
+            'faqs' => ['type' => 'array', 'maxItems' => 3, 'items' => [
+                'type' => 'object',
+                'properties' => ['question' => ['type' => 'string'], 'answer' => ['type' => 'string']],
+                'required' => ['question', 'answer'],
+                'additionalProperties' => false,
+            ]],
+        ] : [
             'story_type' => ['type' => 'string', 'enum' => ['breaking', 'political', 'crime', 'world', 'explainer', 'human_interest', 'opinion']],
             'headline' => ['type' => 'string'],
             'excerpt' => ['type' => 'string'],
             'body' => ['type' => 'string'],
-        ] + ($withTakeaways ? ['takeaways' => ['type' => 'array', 'items' => ['type' => 'string']]] : []) + [
+        ];
+        $data = $ai->json($stage, $system, $user, $head + $articleFields
+            + ($withTakeaways ? ['takeaways' => ['type' => 'array', 'items' => ['type' => 'string']]] : []) + [
             'meta_title' => ['type' => 'string'],
             'meta_description' => ['type' => 'string'],
             'corrections' => ['type' => 'array', 'items' => [
@@ -600,7 +624,13 @@ class Rewriter
             ))),
             'change_summary' => trim((string) ($data['change_summary'] ?? '')),
             'reporting_gaps' => array_values(array_map('strval', (array) ($data['reporting_gaps'] ?? []))),
-        ];
+        ] + ($v2 ? [
+            // Written from the finished body in the same call (WriterV2): an empty or broken social post is left
+            // empty so Publisher generates a fresh one, and FAQs are filtered against the body by the pipeline.
+            'social_text' => \App\Support\EditorialStandards::cleanSocial((string) ($data['social_text'] ?? '')),
+            'faqs' => self::cleanFaqs($data['faqs'] ?? []),
+            'newest_development' => is_array($data['newest_development'] ?? null) ? $data['newest_development'] : [],
+        ] : []);
     }
 
     private function viaOpenAI(array $item, string $categoryName, string $sourceName, string $key, array $categories = []): array

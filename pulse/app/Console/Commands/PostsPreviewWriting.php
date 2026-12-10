@@ -24,19 +24,35 @@ class PostsPreviewWriting extends Command
         {--opinion : Treat the article as a labeled opinion column (with --packets)}
         {--ledger= : Experiment budget ledger name; refuses requests beyond --max-total-calls / --max-total-usd across all runs}
         {--max-total-calls=4 : With --ledger: paid model requests allowed in total}
-        {--max-total-usd=0.50 : With --ledger: hard USD ceiling in total}';
+        {--max-total-usd=0.50 : With --ledger: hard USD ceiling in total}
+        {--policy= : Policy file in resources/editorial for this preview only (e.g. policy-next.md)}
+        {--v1 : Force the original writer (headline first) for this preview}
+        {--v2 : Force writer v2 (evidence first, packaging last; App\Support\WriterV2) for this preview}
+        {--writer-model= : Writing model for this preview only (e.g. gpt-5.4)}
+        {--label= : Name for this preview in its report file (side-by-side tests)}';
 
     protected $description = 'Private writing preview: reuse recorded research, one writing call, optional fact-check, no automatic retries, SEO, images or publication.';
 
     public function handle(EditorialPipeline $pipeline, Rewriter $writer, FactChecker $checker): int
     {
         $post = Post::findOrFail($this->argument('post'));
+        // Side-by-side tests (10 Dec 2026): policy file, writer version and writing model for THIS process only.
+        if (filled($policy = $this->option('policy'))) {
+            EditorialPolicy::useFile((string) $policy);
+        }
+        if ($this->option('v2') || $this->option('v1')) {
+            \App\Support\WriterV2::force((bool) $this->option('v2'));
+        }
+        if (filled($writerModel = $this->option('writer-model'))) {
+            \App\Support\AiModels::$writerOverride = (string) $writerModel;
+        }
         if ($this->option('packets')) {
             return $this->fromPackets($post, $pipeline, $writer);
         }
-        $model = Setting::get('openai_model', config('services.openai.model'));
+        $model = \App\Support\AiModels::writer();
         $checkModel = \App\Support\AiModels::factCheck();
-        $this->info("Preview writer: {$model}; fact-checker: {$checkModel}. No article will be saved or published.");
+        $this->info("Preview writer: {$model} (" . (\App\Support\WriterV2::enabled() ? 'v2' : 'v1') . ', policy v' . EditorialPolicy::version()
+            . "); fact-checker: {$checkModel}. No article will be saved or published.");
 
         // No new search: recordedEvidence reuses the normal page cache. Three
         // existing sources keep trials comparable and the input bounded.
@@ -45,15 +61,18 @@ class PostsPreviewWriting extends Command
             $this->error('Fewer than two recorded sources could be retrieved. Preview skipped.');
             return self::FAILURE;
         }
-        $ai = new AiClient(maxCalls: $this->option('check') ? 2 : 1, maxCompletionTokens: 3000, maxInputBytes: 100000);
+        // The research desk's package, as the live writer gets it (when the article has one).
+        $research = is_array($post->research_package) && ! empty($post->research_package['event']) ? $post->research_package : null;
+        $ai = new AiClient(maxCalls: $this->option('check') ? 2 : 1, maxCompletionTokens: 5000, maxInputBytes: 120000);
         $draft = $writer->writeArticle($ai, 'new', [
             'title' => $post->title, 'category' => $post->category?->name ?? 'News',
-            'sources' => $sources,
+            'sources' => $sources, 'research' => $research,
             'feedback' => 'Apply the current editorial policy to this private style trial. Preserve verified facts and attribution. '
                 . Str::limit((string) $this->option('feedback'), 1500, ''),
         ]);
         $check = $draft && $this->option('check')
-            ? $checker->check($ai, $draft['headline'], $draft['body'], $sources, $post->published_at?->toIso8601String())
+            ? $checker->check($ai, $draft['headline'], $draft['body'], $sources, $post->published_at?->toIso8601String(), false, $research,
+                (string) ($draft['excerpt'] ?? ''), (string) ($draft['social_text'] ?? ''))
             : null;
         $probe = $draft ? new Post([
             'title' => $draft['headline'], 'body' => $draft['body'], 'category_id' => $post->category_id,
@@ -64,14 +83,15 @@ class PostsPreviewWriting extends Command
             $probe->id = $post->id; // don't compare the preview with its own source article
         }
         $report = [
-            'preview_only' => true, 'based_on_post' => $post->id, 'created_at' => now()->toIso8601String(),
+            'preview_only' => true, 'based_on_post' => $post->id, 'created_at' => now()->toIso8601String(), 'label' => $this->option('label'),
+            'writer_version' => \App\Support\WriterV2::enabled() ? 'v2' : 'v1', 'with_research_package' => $research !== null,
             'policy_version' => EditorialPolicy::version(), 'model' => $model, 'fact_check_model' => $checkModel,
             'feedback' => $this->option('feedback'), 'draft' => $draft, 'fact_check' => $check,
             'quality_findings' => $probe ? PublishGate::originality($probe) : ['empty' => 'Writer returned no usable preview.'],
             'publish_gate_failures' => $probe ? PublishGate::failures($probe) : ['empty' => 'Writer returned no usable preview.'],
             'usage' => $ai->usage(), 'sources' => $sources,
         ];
-        $path = 'editorial-previews/' . now()->format('Ymd-His') . '-' . Str::uuid() . '.json';
+        $path = 'editorial-previews/' . now()->format('Ymd-His') . '-' . (filled($this->option('label')) ? Str::slug((string) $this->option('label')) . '-' : '') . Str::uuid() . '.json';
         if (! Storage::disk('local')->put($path, json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR))) {
             $this->error('Private preview could not be saved.');
             return self::FAILURE;

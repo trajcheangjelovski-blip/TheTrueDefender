@@ -20,6 +20,18 @@ class EditorialPolicy
 {
     private static ?array $parsed = null;
 
+    /** Another policy file in resources/editorial for THIS process only (previews and tests); null = policy.md. */
+    private static ?string $file = null;
+
+    public static function useFile(?string $name): void
+    {
+        if ($name !== null && ! preg_match('/^[a-z0-9._-]+\.md$/i', $name)) {
+            throw new \InvalidArgumentException("Policy file must be a plain file name in resources/editorial: {$name}");
+        }
+        self::$file = $name;
+        self::$parsed = null;
+    }
+
     /** The policy version, read from the policy file's front matter. */
     public static function version(): string
     {
@@ -99,10 +111,11 @@ class EditorialPolicy
         if (self::$parsed !== null) {
             return self::$parsed;
         }
-        $raw = (string) @file_get_contents(resource_path('editorial/policy.md'));
+        $name = self::$file ?? 'policy.md';
+        $raw = (string) @file_get_contents(resource_path('editorial/' . $name));
         if ($raw === '') {
             // Fail loudly: writing without the policy is exactly what this class prevents.
-            throw new \RuntimeException('Editorial policy file resources/editorial/policy.md is missing or empty.');
+            throw new \RuntimeException("Editorial policy file resources/editorial/{$name} is missing or empty.");
         }
 
         $version = 'unversioned';

@@ -144,15 +144,21 @@ class EditorialPipeline
         [$draft, $fc] = $this->checkAndFix($ai, $draft, $sources, null, $post, $package);
 
         $finalBody = \App\Support\SourcePolicy::nameOutlet($draft['body'], $verification);
-        // FAQs date from the first quick rewrite at ingest; keep only answers the checked body supports.
-        if ($dropped = \App\Support\EditorialStandards::faqProblems(array_values((array) $post->faqs), $finalBody)) {
+        // FAQs: under writer v2 they are written with the article from its finished body; otherwise they date from
+        // the first quick rewrite at ingest. Either way only answers the checked body supports are kept.
+        $faqs = array_key_exists('faqs', $draft) ? $draft['faqs'] : $post->faqs;
+        if ($dropped = \App\Support\EditorialStandards::faqProblems(array_values((array) $faqs), $finalBody)) {
             \App\Support\EditorialLog::write("Editorial pipeline #{$post->id}: dropped " . count($dropped) . ' FAQ(s): ' . implode(' ', $dropped));
+        }
+        // Social post from the same call (v2). An empty one stays as it was; Publisher replaces a missing or broken one.
+        if (filled($draft['social_text'] ?? null)) {
+            $post->forceFill(['social_text' => $draft['social_text']]);
         }
         $post->forceFill([
             'title' => $draft['headline'] ?: $post->title,      // slug was set at ingest and does not change
             'excerpt' => $draft['excerpt'] ?: $post->excerpt,
             'body' => $finalBody,
-            'faqs' => \App\Support\EditorialStandards::checkedFaqs($post->faqs, $finalBody),
+            'faqs' => \App\Support\EditorialStandards::checkedFaqs($faqs, $finalBody),
             'takeaways' => \App\Support\ArticleSections::takeaways($draft['takeaways'] ?? []),
             'meta_title' => self::safeMeta($draft['meta_title'] ?? '', $draft, $post->meta_title ?: \App\Support\MetaTitle::fit((string) $draft['headline'])),
             'meta_description' => self::safeMeta($draft['meta_description'] ?? '', $draft, $post->meta_description ?: \Illuminate\Support\Str::limit((string) ($draft['excerpt'] ?? ''), 160)),
@@ -360,7 +366,7 @@ EDITOR NOTE: " . $opts['note'] : ''),
      */
     private function checkAndFix(AiClient $ai, array $draft, array $sources, ?string $asOf, ?Post $post = null, ?array $research = null): array
     {
-        $fc = $this->checker->check($ai, $draft['headline'], $draft['body'], $sources, $asOf, false, $research, (string) ($draft['excerpt'] ?? ''));
+        $fc = $this->checker->check($ai, $draft['headline'], $draft['body'], $sources, $asOf, false, $research, (string) ($draft['excerpt'] ?? ''), (string) ($draft['social_text'] ?? ''));
         $floor = $post ? PublishGate::minWords($draft['story_type'] ?? null, (bool) $post->is_breaking) : 0;
         $wordingOf = function (array $d) use ($post, $research): array {
             $probe = new Post(['title' => $d['headline'], 'body' => $d['body'], 'excerpt' => $d['excerpt'] ?? null]);
@@ -468,7 +474,7 @@ EDITOR NOTE: " . $opts['note'] : ''),
             $fixed['corrections'] = $draft['corrections'];            // keep the revision's correction list
             $fixed['change_summary'] = $draft['change_summary'];      // the reader-facing summary of the revision
             $draft = $fixed;
-            $fc = $this->checker->check($ai, $draft['headline'], $draft['body'], $sources, $asOf, false, $research, (string) ($draft['excerpt'] ?? ''));
+            $fc = $this->checker->check($ai, $draft['headline'], $draft['body'], $sources, $asOf, false, $research, (string) ($draft['excerpt'] ?? ''), (string) ($draft['social_text'] ?? ''));
 
             $rank = self::draftRank($draft, $fc, $wordingOf($draft), $floor);
             if ($rank <= $best[2]) {
@@ -493,7 +499,7 @@ EDITOR NOTE: " . $opts['note'] : ''),
             // than the article's words). The trimmed article is accepted only if an independent
             // re-check now passes it.
             $trial = ['body' => $cut['body']] + $draft;
-            $again = $this->checker->check($ai, $trial['headline'], $trial['body'], $sources, $asOf, false, $research, (string) ($trial['excerpt'] ?? ''));
+            $again = $this->checker->check($ai, $trial['headline'], $trial['body'], $sources, $asOf, false, $research, (string) ($trial['excerpt'] ?? ''), (string) ($trial['social_text'] ?? ''));
             if ($again['verdict'] === 'ready') {
                 $again['auto_removed'] = $cut['removed'];
                 $again['summary'] = trim(($again['summary'] ?? '') . ' Sentences the fact-check could not verify were removed (' . count($cut['removed']) . ').');
@@ -553,7 +559,7 @@ EDITOR NOTE: " . $opts['note'] : ''),
             return null;
         }
         $trial = ['headline' => $new] + $draft;
-        $again = $this->checker->check($ai, $trial['headline'], $trial['body'], $sources, $asOf, false, $research, (string) ($trial['excerpt'] ?? ''));
+        $again = $this->checker->check($ai, $trial['headline'], $trial['body'], $sources, $asOf, false, $research, (string) ($trial['excerpt'] ?? ''), (string) ($trial['social_text'] ?? ''));
         Log::info("Headline fix: \"{$headline}\" -> \"{$new}\" (re-check: {$again['verdict']})");
 
         return $again['verdict'] === 'ready' || (int) ($again['critical'] ?? 99) < count($critical) ? [$trial, $again] : null;
@@ -578,7 +584,7 @@ EDITOR NOTE: " . $opts['note'] : ''),
             return null;
         }
         $trial = ['body' => $cut['body']] + $draft;
-        $again = $this->checker->check($ai, $trial['headline'], $trial['body'], $sources, $asOf, false, $research, (string) ($trial['excerpt'] ?? ''));
+        $again = $this->checker->check($ai, $trial['headline'], $trial['body'], $sources, $asOf, false, $research, (string) ($trial['excerpt'] ?? ''), (string) ($trial['social_text'] ?? ''));
         if ($again['verdict'] !== 'ready') {
             return null;
         }
@@ -631,7 +637,7 @@ EDITOR NOTE: " . $opts['note'] : ''),
                 $words = str_word_count($sentence);
                 // A whole statement of fact: no quotation (out of context it can mislead), no dangling "He"/"It".
                 if ($words < 12 || mb_strlen($sentence) > 280 || preg_match('/["\x{201C}\x{201D}]/u', $sentence)
-                    || \App\Support\EditorialStandards::isFragment($sentence)
+                    || \App\Support\EditorialStandards::isFragment($sentence) || \App\Support\EditorialStandards::excerptNeedsContext($sentence)
                     || preg_match('/^(He|She|It|They|This|That|These|Those|His|Her|Its|Their|But|And|Also|However)\b/', $sentence)) {
                     continue;
                 }

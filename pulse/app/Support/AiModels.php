@@ -25,6 +25,9 @@ use Illuminate\Support\Facades\Log;
  */
 class AiModels
 {
+    /** A different writing model for THIS process only (posts:preview-writing --writer-model); null = the setting. */
+    public static ?string $writerOverride = null;
+
     public const PRICES = [
         'gpt-5.4' => [2.50, 0.25, 15.00],
         'gpt-5.4-mini' => [0.75, 0.075, 4.50],
@@ -40,7 +43,7 @@ class AiModels
 
     public static function writer(): string
     {
-        return (string) (Setting::get('openai_model') ?: config('services.openai.model', 'gpt-5.4-mini'));
+        return self::$writerOverride ?: (string) (Setting::get('openai_model') ?: config('services.openai.model', 'gpt-5.4-mini'));
     }
 
     public static function factCheck(): string

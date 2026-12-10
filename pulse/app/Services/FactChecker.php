@@ -28,7 +28,7 @@ class FactChecker
      * @param array<int,array{name?:string,url?:string,title?:?string,published_at?:?string,text:string}> $sources
      * @param string|null $asOf original publication date (for revisions of older articles)
      */
-    public function check(AiClient $ai, string $title, string $bodyHtml, array $sources, ?string $asOf = null, bool $opinion = false, ?array $research = null, string $excerpt = ''): array
+    public function check(AiClient $ai, string $title, string $bodyHtml, array $sources, ?string $asOf = null, bool $opinion = false, ?array $research = null, string $excerpt = '', string $social = ''): array
     {
         // Independent check on its OWN model (default gpt-5.4) — never the writer's.
         // An unavailable model holds the article; it is never "passed" by fallback.
@@ -231,6 +231,11 @@ class FactChecker
         allegations against named people.
         SYS;
 
+        // Writer v2 (10 Dec 2026): the headline, summary and social post are judged one at a time, as a reader meets them.
+        if (\App\Support\WriterV2::enabled()) {
+            $system .= "\n" . \App\Support\WriterV2::READER_TEST;
+        }
+
         $user = \App\Support\DateContext::block() . "\n\nDATE CHECKS: verify every weekday written next to a date against the "
             . 'CALENDAR above (or, for older dates, the source) and flag a mismatch as critical (fix: the correct weekday, or remove it). '
             . 'Flag as critical "today", "yesterday", "this week" or similar that is not true relative to TODAY, and a headline or lead '
@@ -240,6 +245,7 @@ class FactChecker
             . 'date no source states. These checks use the calendar, not your own knowledge; every other fact is still judged '
             . 'against the SOURCE EXCERPTS only.'
             . "\n\nHEADLINE: {$title}\n\n" . (trim($excerpt) !== '' ? 'SUMMARY: ' . trim(strip_tags($excerpt)) . "\n\n" : '')
+            . (trim($social) !== '' ? 'SOCIAL POST: ' . trim(strip_tags($social)) . "\n\n" : '')
             . "ARTICLE:\n" . Str::limit($article, 9000, '')
             . ($research ? "\n\n=== RESEARCH PACKAGE (event identity) ===\n" . \App\Services\ResearchAnalyst::identityBlock($research) . \App\Services\ResearchAnalyst::developingBlock($research) : '')
             . "\n\n=== SOURCE EXCERPTS ==={$evidence}"
@@ -304,7 +310,8 @@ class FactChecker
         // The headline and excerpt are claims too: absolute terms ("last", "original", "only"…) and figures must
         // match the sources and the body (HeadlineClaimCheck; 7 Dec, "Last Original Navajo Code Talker").
         if (! $opinion) {
-            $issues = array_merge($issues, \App\Support\HeadlineClaimCheck::findings($title, $bodyHtml, $sources, $excerpt));
+            // The social post (writer v2) is held to the same rule as the summary.
+            $issues = array_merge($issues, \App\Support\HeadlineClaimCheck::findings($title, $bodyHtml, $sources, trim($excerpt . (trim($social) !== '' ? ' ' . $social : ''))));
             // Weekdays tied to the wrong event, legal conclusions and dropped legal conditions, old events left
             // undated in the opening (ReportingCheck; 7 Dec, #92 Texas A&M: "published Sunday", "contradicts state law").
             $issues = array_merge($issues, \App\Support\ReportingCheck::findings($title, $bodyHtml, $sources, $excerpt, $research));

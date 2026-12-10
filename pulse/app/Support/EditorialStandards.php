@@ -443,6 +443,84 @@ class EditorialStandards
             || preg_match('/\b(?:the|a|an|of|on|in|at|to|and|or|but|with|for|by|from|as|that)$/iu', $t));
     }
 
+    /**
+     * Research-process language that leaked into public text (10 Dec 2026: "according to Source 4",
+     * "(Source 4) or ... (Source 1)", "one account notes", "according to the research"). Returns the match.
+     */
+    public static function internalNote(string $text): ?string
+    {
+        $t = html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $patterns = [
+            '/\b(?:Source|Packet)s?\s+\d+(?:\s*(?:,|and|&)\s*\d+)*\b/u',
+            '/according to (?:the )?(?:research(?: package)?|packets?|supplied (?:reporting|research|sources)|available reporting|source excerpts?)\b/iu',
+            '/\b(?:one|another|a second) (?:account|summary|source) (?:notes|says|states|does not|doesn\'t)\b/iu',
+            '/\b(?:research package|evidence packet|source packet|reporting_gaps|needs_reporting)\b/iu',
+        ];
+        foreach ($patterns as $p) {
+            if (preg_match($p, $t, $m)) {
+                return trim($m[0]);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * A summary that only makes sense after earlier text (10 Dec 2026: "At that time, the board allowed him to
+     * remain employed...", "The incident occurred Tuesday afternoon..."): on a card or in search it says nothing.
+     */
+    public static function excerptNeedsContext(?string $excerpt): bool
+    {
+        $t = trim(html_entity_decode(strip_tags((string) $excerpt), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+
+        return $t !== '' && (bool) preg_match('/^(?:At that time|At the time|However|But|And|Also|Meanwhile|In addition|Additionally|Still|Instead'
+            . '|He|She|They|It|His|Her|Their|Its|These|Those'
+            . '|The (?:incident|attack|shooting|move|decision|lawsuit|suit|board|statement|report|case|ruling|announcement|change|measure))\b/u', $t);
+    }
+
+    /** Why a social post cannot go out as written (cut off, a bare abbreviation like "Gov."), or null when it is fine. */
+    public static function socialTextProblem(?string $text): ?string
+    {
+        $t = trim(html_entity_decode(strip_tags((string) $text), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        if ($t === '') {
+            return 'empty';
+        }
+        if (mb_strlen($t) < 40) {
+            return 'too short to state the news';
+        }
+        if (preg_match('/\b(?:the|a|an|of|on|in|at|to|and|or|but|with|for|by|from|as|that|after|before)$/iu', $t)) {
+            return 'cut off mid-sentence';
+        }
+        if (self::isFragment($t)) {
+            return 'starts mid-sentence';
+        }
+
+        return null;
+    }
+
+    /** A social post as the writer returned it, or "" when it cannot go out (Publisher then writes a new one). */
+    public static function cleanSocial(string $text): string
+    {
+        $t = ArticleSanitizer::cleanText(trim(strip_tags($text), " \t\n\r\0\x0B\"'"));
+
+        return self::socialTextProblem($t) === null && mb_strlen($t) <= 280 ? $t : '';
+    }
+
+    /** The first whole sentence(s) of a text that fit in $max characters, never cut mid-word ("" when none fits). */
+    public static function sentencesWithin(string $text, int $max): string
+    {
+        $out = '';
+        foreach (self::sentences(trim(html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8'))) as $s) {
+            $next = trim($out . ' ' . $s);
+            if (mb_strlen($next) > $max) {
+                break;
+            }
+            $out = $next;
+        }
+
+        return $out;
+    }
+
     public static function plain(string $html): string
     {
         return ReportingCheck::plain(preg_replace('/<h[1-6][^>]*>.*?<\/h[1-6]>/is', "\n", $html));

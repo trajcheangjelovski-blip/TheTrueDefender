@@ -84,8 +84,12 @@ class StyleLearn extends Command
                             'You are an editorial coach. You are given headlines + opening lines that performed BEST '
                             . 'on a US news site, and some that performed WORST. Write a concise HOUSE HOOK GUIDE '
                             . '(max ~130 words) of the specific, concrete qualities that make the best ones work — '
-                            . 'patterns an AI writer should follow (specificity, stakes, active verbs, names/numbers, '
-                            . 'curiosity gap, etc.). End with one short line: what to AVOID, based on the weak ones. '
+                            . 'patterns an AI writer should follow (specificity, the newest development first, active verbs, '
+                            . 'names, places and numbers). The guide is subordinate to accuracy rules: NEVER recommend curiosity '
+                            . 'gaps, teasers, questions in headlines, hinting at consequences, sensational or loaded words '
+                            . '("brazen", "gamble", "slams"), or anything that says more than the article establishes '
+                            . '(10 Dec 2026: an earlier guide recommended curiosity gaps and question headlines, which the '
+                            . 'editorial policy forbids). End with one short line: what to AVOID, based on the weak ones. '
                             . 'Output only the guidance — no preamble, no headings, no mention of this task.'],
                         ['role' => 'user', 'content' => "BEST PERFORMERS:\n{$top}\n\nWEAK PERFORMERS:\n{$weak}"],
                     ],

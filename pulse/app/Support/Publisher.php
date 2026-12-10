@@ -31,7 +31,9 @@ class Publisher
         // #172 "performance reviews" for "performance improvement periods"). Never holds the story.
         if (blank($post->published_at)) {
             try {
-                if (blank($post->social_text)) {
+                // A missing or broken social post ("Gov.", cut mid-sentence) is written again before it goes out.
+                if (\App\Support\EditorialStandards::socialTextProblem($post->social_text) !== null) {
+                    $post->social_text = null;
                     app(\App\Services\SocialCaptionService::class)->for($post);
                 }
                 app(\App\Services\HeadlineGuard::class)->review($post, ['title', 'social_text']);

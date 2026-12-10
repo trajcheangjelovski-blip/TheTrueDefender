@@ -282,6 +282,15 @@ class PublishGate
         if (filled($post->excerpt) && EditorialStandards::isFragment((string) $post->excerpt)) {
             $fails['excerpt-fragment'] = 'The summary is not a complete sentence ("' . mb_substr(trim(strip_tags((string) $post->excerpt)), 0, 60)
                 . '…"). Write it as one or two complete sentences with the central verified fact.';
+        } elseif (filled($post->excerpt) && EditorialStandards::excerptNeedsContext((string) $post->excerpt)) {
+            // Same key: EditorialPipeline::excerptFromBody repairs it in code from the article's own sentences.
+            $fails['excerpt-fragment'] = 'The summary only makes sense after earlier text ("' . mb_substr(trim(strip_tags((string) $post->excerpt)), 0, 60)
+                . '…"). It must state the main news on its own, on a card or in search.';
+        }
+        // Research-process language in public text (10 Dec 2026: "according to Source 4", "(Source 1)").
+        if ($note = EditorialStandards::internalNote($post->title . "\n" . $post->excerpt . "\n" . $post->body)) {
+            $fails['internal-note'] = 'The text contains research-process language ("' . $note . '"). Name the actual outlet, official or '
+                . 'document instead; never refer to sources by number, packets, summaries or "the research".';
         }
         if (LeadCheck::excerptRestatesHeadline($post->excerpt, (string) $post->title)) {
             $fails['excerpt-restates-headline'] = 'The excerpt restates the headline. State the most important verified fact instead.';
