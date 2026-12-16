@@ -7,6 +7,7 @@ use App\Models\Post;
 use App\Models\Setting;
 use App\Services\ArticleFetcher;
 use App\Services\EditorialPipeline;
+use App\Services\FactChecker;
 use App\Services\ResearchAnalyst;
 use App\Services\Rewriter;
 use App\Services\WebResearcher;
@@ -87,6 +88,10 @@ class ResearchPipelineTest extends TestCase
 
     private bool $faked = false;
 
+    private int $cuts = 0;
+
+    private array $cutRequests = [];
+
     /** Fake every AI stage; $research is the package, $responses per stage. Re-callable within a test. */
     private function ai(array $research, array $responses = []): void
     {
@@ -103,6 +108,14 @@ class ResearchPipelineTest extends TestCase
             $this->sent[$stage] = $request->data();
             if (array_key_exists($stage, $responses) && $responses[$stage] === 500) {
                 return Http::response(['error' => ['message' => 'server error']], 500);
+            }
+            // 'fact_check_cut' => N: the first N fact-check answers run past the output limit.
+            if ($stage === 'fact_check' && ($responses['fact_check_cut'] ?? 0) > $this->cuts) {
+                $this->cuts++;
+                $this->cutRequests[] = $request->data();
+
+                return Http::response(['choices' => [['message' => ['content' => '{"claims_checked": 9, "issues": [{"claim": "'], 'finish_reason' => 'length']],
+                    'usage' => ['prompt_tokens' => 1000, 'completion_tokens' => 8192]]);
             }
             // '_other_incident' => URL: mark whichever packet carries that URL as a different
             // incident, by the numbering the research model actually sees (sources are tier-sorted).
@@ -534,6 +547,39 @@ class ResearchPipelineTest extends TestCase
         $this->assertStringContainsString('Police confirmed point 1 about the shooting', $post->body);
         $this->assertStringNotContainsString('75', $post->body);
     }
+    // 16 Dec 2026, #805 and #806: the fact-check answer ran past the local model's output limit and both stories were held.
+    public function test_a_cut_off_fact_check_is_retried_once_with_a_shorter_answer(): void
+    {
+        $url = 'https://www.foxnews.com/us/a';
+        $other = 'https://www.apnews.com/a';
+        $this->pages([$url => $this->text('shooting'), $other => $this->text('shooting')]);
+        $this->ai($this->researchPackage(), ['fact_check_cut' => 1]);
+        $post = $this->story([$url, $other]);
+        app(EditorialPipeline::class)->processDraft($post, 2);
+        $post->refresh();
+
+        $this->assertSame(1, $this->cuts);
+        $this->assertSame('ready', $post->review_status, json_encode($post->fact_check));
+        $this->assertStringContainsString('WAS CUT OFF', $this->sent['fact_check']['messages'][1]['content']);
+        $this->assertSame('low', $this->sent['fact_check']['reasoning_effort'] ?? null);
+        $this->assertSame(FactChecker::RETRY_ISSUES, $this->sent['fact_check']['response_format']['json_schema']['schema']['properties']['issues']['maxItems']);
+    }
+
+    public function test_a_fact_check_cut_off_twice_still_holds_the_story(): void
+    {
+        $url = 'https://www.foxnews.com/us/a';
+        $other = 'https://www.apnews.com/a';
+        $this->pages([$url => $this->text('shooting'), $other => $this->text('shooting')]);
+        $this->ai($this->researchPackage(), ['fact_check_cut' => 99]);
+        $post = $this->story([$url, $other]);
+        app(EditorialPipeline::class)->processDraft($post, 2);
+        $post->refresh();
+
+        $this->assertNotSame('ready', $post->review_status);
+        $this->assertNotSame('published', $post->status);
+        $this->assertStringContainsString('cut off', (string) ($post->fact_check['error'] ?? ''));
+    }
+
     public function test_own_words_edits_skip_unchanged_empty_and_unknown_rewrites(): void
     {
         $edits = EditorialPipeline::ownWordsEdits(['A b c.', 'D e f.'], [['n' => 1, 'text' => 'A b c.'], ['n' => 2, 'text' => 'New d.'], ['n' => 3, 'text' => 'x'], ['n' => 2, 'text' => 'again']]);

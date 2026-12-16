@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Setting;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 /**
@@ -23,6 +24,9 @@ class FactChecker
 
     /** Most findings one fact-check may list (keeps the JSON answer finite). */
     public const MAX_ISSUES = 20;
+
+    /** Findings allowed in the shorter retry after an answer was cut off. */
+    public const RETRY_ISSUES = 8;
 
     /**
      * @param array<int,array{name?:string,url?:string,title?:?string,published_at?:?string,text:string}> $sources
@@ -258,9 +262,9 @@ class FactChecker
 
         // maxItems caps every list: a local model once repeated the same 14 findings until it hit its
         // output limit, so the JSON never closed and the whole fact-check was lost.
-        $data = $ai->json('fact_check', $system, $user, [
+        $schema = fn (int $maxIssues) => [
             'claims_checked' => ['type' => 'integer'],
-            'issues' => ['type' => 'array', 'maxItems' => self::MAX_ISSUES, 'items' => [
+            'issues' => ['type' => 'array', 'maxItems' => $maxIssues, 'items' => [
                 'type' => 'object',
                 'properties' => [
                     'claim' => ['type' => 'string'],
@@ -277,7 +281,17 @@ class FactChecker
             // cost every fact-check call 100-450 output tokens on the local GPU (~42 ms each).
             'sensitive' => ['type' => 'boolean'],
             'summary' => ['type' => 'string'],
-        ], $model, 240, \App\Support\AiModels::factCheckEffort());
+        ];
+        $data = $ai->json('fact_check', $system, $user, $schema(self::MAX_ISSUES), $model, 240, \App\Support\AiModels::factCheckEffort());
+
+        // 16 Dec 2026: two long court/crime stories in a row ran past the local model's 8,192-token output limit,
+        // so the JSON never closed and both stories were held unchecked. One shorter retry instead.
+        if (! $data && str_contains((string) $ai->lastError(), 'cut off (length)')) {
+            Log::warning('Fact-check output was cut off; retrying once with a shorter answer.');
+            $data = $ai->json('fact_check', $system, $user . "\n\nYOUR PREVIOUS ANSWER WAS TOO LONG AND WAS CUT OFF. Think briefly. "
+                . 'List at most ' . self::RETRY_ISSUES . ' problems, the most serious first, each problem and fix in ONE short sentence; '
+                . 'keep unverified, source_conflicts and the summary short.', $schema(self::RETRY_ISSUES), $model, 240, 'low');
+        }
 
         if (! $data) {
             // Never assume a pass: the article stays held and the reason is recorded.
