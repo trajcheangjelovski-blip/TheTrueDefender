@@ -118,8 +118,10 @@ class ResearchPipelineTest extends TestCase
                     'body' => $this->article(), 'excerpt' => 'Police confirmed the shooting.', 'story_type' => 'crime', 'meta_title' => 'Guard member shot',
                     'meta_description' => 'Police confirmed a National Guard member was shot in Washington, D.C.', 'corrections' => [], 'update_note' => '', 'change_summary' => '',
                     'status' => 'ready', 'reporting_gaps' => []],
-                'fact_check' => $responses['fact_check'] ?? ['claims_checked' => 8, 'issues' => [], 'source_conflicts' => [], 'unverified' => [],
-                    'source_support' => [['source' => 1, 'claims' => ['shooting confirmed']]], 'sensitive' => true, 'summary' => 'Verified.'],
+                'fact_check' => $this->recheckFailsAfterOwnWords && isset($this->sent['own_words']) ? ['claims_checked' => 8, 'issues' => [['severity' => 'critical', 'claim' => 'police had confirmed', 'problem' => 'Not in any source.', 'fix' => 'Remove it.']],
+                    'source_conflicts' => [], 'unverified' => [], 'source_support' => [], 'sensitive' => true, 'summary' => 'Unsupported.'] : ($responses['fact_check'] ?? ['claims_checked' => 8, 'issues' => [], 'source_conflicts' => [], 'unverified' => [],
+                    'source_support' => [['source' => 1, 'claims' => ['shooting confirmed']]], 'sensitive' => true, 'summary' => 'Verified.']),
+                'own_words' => $responses['own_words'] ?? [],
                 'openai_source_editor' => $responses['openai_source_editor'] ?? ['decision' => 'approved', 'hold_reason' => '', 'concerns' => [], 'search_requests' => [], 'edits' => []],
                 default => [],
             };
@@ -466,6 +468,76 @@ class ResearchPipelineTest extends TestCase
         app(EditorialPipeline::class)->processDraft($post, 2);
 
         return $post->refresh();
+    }
+
+    /** Our article without links: twelve plain paragraphs. */
+    private function plainArticle(): string
+    {
+        $b = '';
+        for ($i = 1; $i <= 12; $i++) {
+            $b .= "<p>Police confirmed point {$i} about the shooting near Farragut Square on Monday, officials told reporters at a briefing near the White House.</p>";
+        }
+
+        return $b;
+    }
+
+    /** Runs a plain-text draft whose first four paragraphs a source repeats word for word. */
+    private function throughOwnWords(array $rewrites, bool $recheckFails = false): Post
+    {
+        $url = 'https://www.foxnews.com/us/a';
+        $other = 'https://www.apnews.com/a';
+        $copy = '';
+        for ($i = 1; $i <= 4; $i++) {
+            $copy .= "Police confirmed point {$i} about the shooting near Farragut Square on Monday, officials told reporters at a briefing near the White House. ";
+        }
+        $this->pages([$url => $copy . $this->text('shooting', 10), $other => $this->text('shooting')]);
+        $write = ['headline' => 'Police say National Guard member was shot in Washington, DC', 'body' => $this->plainArticle(), 'excerpt' => 'Police confirmed the shooting.',
+            'story_type' => 'crime', 'meta_title' => 'Guard member shot', 'meta_description' => 'Police confirmed a National Guard member was shot in Washington, D.C.',
+            'corrections' => [], 'update_note' => '', 'change_summary' => '', 'status' => 'ready', 'reporting_gaps' => []];
+        $this->ai($this->researchPackage(), ['article_write' => $write, 'article_fix' => $write, 'own_words' => ['rewrites' => $rewrites]]);
+        if ($recheckFails) {
+            $this->recheckFailsAfterOwnWords = true;
+        }
+        $post = $this->story([$url, $other], ['body' => $this->plainArticle()]);
+        app(EditorialPipeline::class)->processDraft($post, 2);
+
+        return $post->refresh();
+    }
+
+    private bool $recheckFailsAfterOwnWords = false;
+
+    public function test_sentences_copied_from_a_source_are_rewritten_by_the_local_model_and_checked_again(): void
+    {
+        $post = $this->throughOwnWords(array_map(fn ($i) => ['n' => $i, 'text' => "At a White House briefing, officials said police had verified item {$i} of the Farragut Square case from Monday."], range(1, 4)));
+
+        $this->assertArrayHasKey('own_words', $this->sent);
+        $this->assertStringContainsString('1. Police confirmed point 1 about the shooting', $this->sent['own_words']['messages'][1]['content']);
+        $this->assertStringContainsString('police had verified item 2 of the Farragut Square case', $post->body);
+        $this->assertStringNotContainsString('Police confirmed point 2 about', $post->body);
+        $this->assertStringContainsString('Police confirmed point 9 about', $post->body);   // never copied: untouched
+        $this->assertSame('ready', $post->review_status);
+    }
+
+    public function test_an_own_words_rewrite_that_fails_the_fact_check_is_not_used(): void
+    {
+        $post = $this->throughOwnWords(array_map(fn ($i) => ['n' => $i, 'text' => "At a White House briefing, officials said police had verified item {$i} of the Farragut Square case from Monday."], range(1, 4)), true);
+
+        $this->assertArrayHasKey('own_words', $this->sent);
+        $this->assertStringContainsString('Police confirmed point 2 about the shooting', $post->body);   // the draft as it was
+        $this->assertStringNotContainsString('police had verified item', $post->body);
+    }
+
+    public function test_a_rewrite_that_adds_a_number_is_rejected_in_code(): void
+    {
+        $post = $this->throughOwnWords(array_map(fn ($i) => ['n' => $i, 'text' => "Police confirmed {$i} of 75 points about the Farragut Square shooting on Monday, officials told reporters at a briefing near the White House."], range(1, 4)));
+
+        $this->assertStringContainsString('Police confirmed point 1 about the shooting', $post->body);
+        $this->assertStringNotContainsString('75', $post->body);
+    }
+    public function test_own_words_edits_skip_unchanged_empty_and_unknown_rewrites(): void
+    {
+        $edits = EditorialPipeline::ownWordsEdits(['A b c.', 'D e f.'], [['n' => 1, 'text' => 'A b c.'], ['n' => 2, 'text' => 'New d.'], ['n' => 3, 'text' => 'x'], ['n' => 2, 'text' => 'again']]);
+        $this->assertSame([['type' => 'style', 'field' => 'body', 'original' => 'D e f.', 'replacement' => 'New d.', 'reason' => 'own words']], $edits);
     }
 
     public function test_when_openai_is_down_the_local_draft_carries_on_unchanged(): void

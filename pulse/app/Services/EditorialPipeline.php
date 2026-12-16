@@ -517,6 +517,10 @@ EDITOR NOTE: " . $opts['note'] : ''),
         if (($wording = $wordingOf($draft)) && ($swapped = self::excerptFromBody($draft, $wording, $wordingOf))) {
             $draft = $swapped;
         }
+        // Sentences copied from a source, rewritten in our own words (local model; checked in code and re-checked).
+        if ($fc['verdict'] === 'ready' && ($own = $this->ownWords($ai, $draft, $sources, $asOf, $research))) {
+            [$draft, $fc] = $own;
+        }
 
         // Fix passes used up: remove the sentences the fact-check still blocks on (if that
         // leaves a clean article), instead of holding the story.
@@ -592,6 +596,73 @@ EDITOR NOTE: " . $opts['note'] : ''),
         Log::info("Headline fix: \"{$headline}\" -> \"{$new}\" (re-check: {$again['verdict']})");
 
         return $again['verdict'] === 'ready' || (int) ($again['critical'] ?? 99) < count($critical) ? [$trial, $again] : null;
+    }
+
+    /**
+     * Own words (16 Dec 2026). The writer is told to write originally, but drafts still repeated a source's sentences
+     * (median 12 per article; ChatGPT rated one 4.5/10 for originality). Code finds the sentences that share a run of
+     * 8+ words with a source (quotations aside); the local model rewrites only those, keeping every fact. Each rewrite
+     * must add no number, name or quotation (SourceEditor::styleProblem), the article must copy less than before,
+     * and the fact-check must still pass, or the draft stays as it was. Setting own_words_pass (default on);
+     * own_words_min copied sentences before it runs (default 3). Returns [draft, fact_check] or null.
+     */
+    private function ownWords(AiClient $ai, array $draft, array $sources, ?string $asOf, ?array $research): ?array
+    {
+        if (! (bool) (int) Setting::get('own_words_pass', '1')) {
+            return null;
+        }
+        $body = (string) ($draft['body'] ?? '');
+        $copied = SourceEditor::copiedSentences($body, $sources, 100);
+        // Only sentences that are plain text in the HTML: one with a link inside is left as it is (never lose a link).
+        $copied = array_values(array_filter($copied, fn ($s) => substr_count($body, $s) === 1));
+        if (count($copied) < max(1, (int) Setting::get('own_words_min', 3))) {
+            return null;
+        }
+        $batch = array_slice($copied, 0, 10);
+        $system = "You are a news editor. Each numbered sentence below is from our article and repeats a source's wording too closely.\n"
+            . "Rewrite every sentence in fresh words and a different sentence structure, the way a reporter writing their own story would.\n"
+            . "Keep every fact exactly: names, numbers, dates, places, who said it, and the same certainty (could, may, expected, "
+            . "forecasters say). Add nothing and remove nothing. Text inside quotation marks stays word for word. "
+            . 'Return one rewrite per sentence, with its number.';
+        $user = "SENTENCES:\n" . implode("\n", array_map(fn ($s, $i) => ($i + 1) . '. ' . $s, $batch, array_keys($batch)));
+        $item = ['type' => 'object', 'properties' => ['n' => ['type' => 'integer'], 'text' => ['type' => 'string']], 'required' => ['n', 'text'], 'additionalProperties' => false];
+        try {
+            $data = $ai->json('own_words', $system, $user, ['rewrites' => ['type' => 'array', 'items' => $item]], \App\Support\AiModels::writer(), 150);
+        } catch (\Throwable) {
+            return null;
+        }
+        $edits = self::ownWordsEdits($batch, (array) ($data['rewrites'] ?? []));
+        if (! $edits) {
+            return null;
+        }
+        try {
+            $trial = SourceEditor::apply($draft, $edits, $sources, $dropped);
+        } catch (\Throwable) {
+            return null;
+        }
+        $left = count(array_filter(SourceEditor::copiedSentences((string) $trial['body'], $sources, 100), fn ($s) => substr_count((string) $trial['body'], $s) === 1));
+        if ($trial['body'] === $draft['body'] || $left >= count($copied)) {
+            return null;
+        }
+        $again = $this->checker->check($ai, $trial['headline'], $trial['body'], $sources, $asOf, false, $research, (string) ($trial['excerpt'] ?? ''), (string) ($trial['social_text'] ?? ''));
+        Log::info('Own words: ' . (count($edits) - count($dropped)) . ' of ' . count($copied) . " copied sentence(s) rewritten, {$left} left (re-check: {$again['verdict']}).");
+
+        return $again['verdict'] === 'ready' ? [$trial, $again] : null;
+    }
+
+    /** The model's numbered rewrites as body style edits (an unchanged or empty rewrite is skipped). */
+    public static function ownWordsEdits(array $sentences, array $rewrites): array
+    {
+        $edits = [];
+        foreach ($rewrites as $r) {
+            $i = (int) ($r['n'] ?? 0) - 1;
+            $text = trim((string) ($r['text'] ?? ''));
+            if (isset($sentences[$i]) && $text !== '' && $text !== $sentences[$i] && ! isset($edits[$i])) {
+                $edits[$i] = ['type' => 'style', 'field' => 'body', 'original' => $sentences[$i], 'replacement' => $text, 'reason' => 'own words'];
+            }
+        }
+
+        return array_values($edits);
     }
 
     private function surgicalFix(AiClient $ai, array $draft, array $fc, array $sources, ?string $asOf, ?array $research, int $floor): ?array
