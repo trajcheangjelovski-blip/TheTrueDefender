@@ -41,6 +41,7 @@ class ResearchPipelineTest extends TestCase
         Category::create(['name' => 'Opinion', 'slug' => 'opinion']);
         Setting::put('openai_key', 'test');
         Setting::put('min_publish_words', '150');
+        Setting::put('openai_editor_articles_per_day', '12');   // budget pacing independent of the test date
     }
 
     /** Pages by URL: [url => text]. */

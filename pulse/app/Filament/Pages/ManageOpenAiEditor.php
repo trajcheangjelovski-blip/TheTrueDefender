@@ -56,6 +56,7 @@ class ManageOpenAiEditor extends Page implements HasForms
         $this->form->fill([
             'openai_editor_enabled' => EditorSettings::enabled(),
             'new_key' => '',
+            'openai_editor_articles_per_day' => EditorSettings::expectedArticlesPerDay(),
             'openai_editor_strategy' => EditorSettings::strategy(),
             'openai_editor_first_model' => EditorSettings::firstModel(),
             'openai_editor_model' => EditorSettings::model(),
@@ -121,6 +122,10 @@ class ManageOpenAiEditor extends Page implements HasForms
                                 max(0, EditorBudget::limit() - EditorBudget::spent() - EditorPriority::monthReserve()))
                             : sprintf('At this month\'s pace: $%.2f by month end · reviewing every article: $%.2f (%.1f articles/day × $%.3f per review)',
                                 EditorPriority::projectedMonthEnd(), EditorPriority::projectedMonthEnd(true), EditorPriority::articlesPerDay(), EditorPriority::averageReviewUsd())),
+                    TextInput::make('openai_editor_articles_per_day')->label('Articles per day (for budget planning)')
+                        ->numeric()->minValue(0)->maxValue(1000)
+                        ->placeholder(fn () => 'Automatic: ' . EditorPriority::articlesPerDay() . ' (median of recent publishing days)')
+                        ->helperText('Leave blank to measure it automatically; days with almost no articles (local AI off) are ignored.'),
                     Select::make('openai_editor_priority_mode')->label('Which articles to review')->native(false)
                         ->options(EditorSettings::PRIORITY_MODES)
                         ->helperText('Priority: breaking, politics and government, courts, elections, money, allegations, conflicting evidence, a shaky local fact-check, many dates and figures.'),

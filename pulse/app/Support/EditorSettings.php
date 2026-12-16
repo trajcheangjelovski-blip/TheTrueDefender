@@ -27,6 +27,14 @@ final class EditorSettings
         return array_key_exists($s, self::STRATEGIES) ? $s : 'cascade';
     }
 
+    /** Articles per day to plan the month's budget with; null = measured automatically. */
+    public static function expectedArticlesPerDay(): ?float
+    {
+        $v = (float) self::setting('openai_editor_articles_per_day', 0);
+
+        return $v > 0 ? min(1000.0, $v) : null;
+    }
+
     /** The cascade's first-review model (default gpt-5.4-mini). */
     public static function firstModel(): string
     {

@@ -95,12 +95,28 @@ final class EditorPriority
         return (clone $rows)->count() >= 10 ? round((float) $rows->avg('charged_usd'), 5) : self::DEFAULT_FIRST_REVIEW_USD;
     }
 
-    /** Published articles per day (last 14 days; 12 until there is history). */
+    /**
+     * Articles per day for budget pacing: the admin setting if given, otherwise the median of the last 14
+     * complete days (New York time) on which the site was publishing (5+ articles). The median ignores a day the
+     * local AI was off as well as the odd busy day. 40 until there is history.
+     */
     public static function articlesPerDay(): float
     {
-        $n = Post::query()->where('status', 'published')->where('published_at', '>=', now()->subDays(14))->count();
+        if (($set = EditorSettings::expectedArticlesPerDay()) !== null) {
+            return $set;
+        }
+        $today = now()->setTimezone('America/New_York')->startOfDay();
+        $days = Post::query()->where('status', 'published')
+            ->where('published_at', '>=', $today->copy()->subDays(14)->utc())->where('published_at', '<', $today->copy()->utc())
+            ->pluck('published_at')
+            ->countBy(fn ($at) => $at->copy()->setTimezone('America/New_York')->toDateString())
+            ->filter(fn ($n) => $n >= 5)->sort()->values();
+        if ($days->count() < 3) {
+            return 40.0;
+        }
+        $mid = intdiv($days->count(), 2);
 
-        return $n > 0 ? round($n / 14, 1) : 12.0;
+        return round($days->count() % 2 ? $days[$mid] : ($days[$mid - 1] + $days[$mid]) / 2, 1);
     }
 
     /** Days left in this month, counting the rest of today. */

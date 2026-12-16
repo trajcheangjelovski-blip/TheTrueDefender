@@ -631,7 +631,24 @@ class OpenAiEditorTest extends TestCase
     private function cascade(): void
     {
         Setting::put('openai_editor_strategy', 'cascade');
+        Setting::put('openai_editor_articles_per_day', '12');
         $this->travelTo(\Carbon\Carbon::parse('2026-12-02 00:00:00', 'UTC'));   // 30 days left: reserve 12/day × 30 × $0.012 × 1.25 = $5.40
+    }
+
+    public function test_daily_volume_ignores_days_the_local_ai_was_off(): void
+    {
+        $this->travelTo(\Carbon\Carbon::parse('2026-12-16 15:00:00', 'UTC'));
+        $cat = \App\Models\Category::create(['name' => 'US', 'slug' => 'us']);
+        foreach (['2026-12-10' => 42, '2026-12-11' => 40, '2026-12-12' => 3, '2026-12-13' => 44, '2026-12-14' => 10, '2026-12-16' => 30] as $day => $n) {
+            for ($i = 0; $i < $n; $i++) {
+                \App\Models\Post::create(['title' => "P {$day} {$i}", 'slug' => "p-{$day}-{$i}", 'body' => '<p>x</p>', 'category_id' => $cat->id,
+                    'status' => 'published', 'published_at' => \Carbon\Carbon::parse("{$day} 12:00", 'America/New_York')]);
+            }
+        }
+        // Complete days with 5+ articles: 10, 40, 42, 44 → median 41 (today and the 3-article day are left out).
+        $this->assertSame(41.0, \App\Support\EditorPriority::articlesPerDay());
+        Setting::put('openai_editor_articles_per_day', '55');
+        $this->assertSame(55.0, \App\Support\EditorPriority::articlesPerDay());
     }
 
     public function test_cascade_a_sure_first_check_is_the_only_call(): void
