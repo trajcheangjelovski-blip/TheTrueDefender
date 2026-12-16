@@ -143,23 +143,30 @@ class EditorialPipeline
         // ── INDEPENDENT FACT-CHECK (gpt-5.4) against the sources and the package ──
         [$draft, $fc] = $this->checkAndFix($ai, $draft, $sources, null, $post, $package);
 
-        // ── OPENAI EDITOR (optional, gpt-5.4): rewrites only what the sources prove wrong ──
-        // If it can't run (no key, monthly limit, outage, unusable reply) the local draft goes on unchanged.
-        if (config('services.openai.editor_enabled') && $fc['verdict'] === 'ready') {
-            $editor = app(SourceEditor::class);
-            $before = $draft;
-            try {
-                $draft = $editor->edit($ai, $draft, $sources);
-            } catch (EditorSkipped $e) {
-                $draft = $before;
-                \App\Support\EditorialLog::write("Editorial pipeline #{$post->id}: OpenAI editor skipped — {$e->getMessage()}");
-            } catch (\UnexpectedValueException $e) {
-                $post->forceFill(['research_package' => ['openai_editor' => $editor->report] + (array) $post->research_package]);
-
-                return $this->holdForResearch($post, $ai, $braveBefore, 'OpenAI editor: ' . $e->getMessage(), 'manual_review');
+        // ── OPENAI EDITOR (optional, gpt-5.4; App\Services\OpenAiEditor) ──
+        // Ollama stays the writer. The editor approves, corrects (each fact proven by a source quote), asks Laravel
+        // for up to two SearXNG searches, or holds. If OpenAI can't review (no key, budget, outage, cooldown) the
+        // local result stands. A concern it raised but could not settle is never published past: it goes back to
+        // the local model as fact-check findings for one re-researched rewrite, then manual review.
+        try {
+            $review = \App\Support\EditorSettings::enabled() && $fc['verdict'] === 'ready'
+                ? app(OpenAiEditor::class)->review($ai, $post, $draft, $sources, $fc) : null;
+        } catch (\Throwable $e) {
+            // Whatever breaks inside the optional editor, the local pipeline carries on (Ollama stays primary).
+            $review = null;
+            \App\Support\EditorialLog::write("Editorial pipeline #{$post->id}: OpenAI editor error, continuing locally — " . \Illuminate\Support\Str::limit($e->getMessage(), 200));
+        }
+        if ($review !== null) {
+            $post->forceFill(['research_package' => ['openai_editor' => $review['report']] + (array) $post->research_package]);
+            if ($review['outcome'] === 'held') {
+                return $this->holdForResearch($post, $ai, $braveBefore, 'OpenAI editor: ' . ($review['reason'] ?: $review['reason_code']), 'manual_review');
             }
-            $post->forceFill(['research_package' => ['openai_editor' => $editor->report] + (array) $post->research_package]);
-            if ($draft !== $before) {
+            if ($review['outcome'] === 'sent_back') {
+                $fc = OpenAiEditor::concernsAsFactCheck($fc, $review['concerns']);
+                \App\Support\EditorialLog::write("Editorial pipeline #{$post->id}: OpenAI editor concern sent back to the local model ({$review['reason_code']})");
+            } elseif ($review['outcome'] === 'corrected') {
+                $draft = $review['draft'];
+                $sources = array_merge($sources, $review['added_sources']);   // sources a correction relies on
                 $fc = $this->checker->check($ai, $draft['headline'], $draft['body'], $sources, null, false, $package,
                     (string) ($draft['excerpt'] ?? ''), (string) ($draft['social_text'] ?? ''));
             }
@@ -1037,7 +1044,7 @@ EDITOR NOTE: " . $opts['note'] : ''),
 
         // The originating report first (fall back to our draft's own text if the page is gone).
         if (filled($post->source_url)) {
-            $add($post->source_url, $post->status === 'draft' && ! config('services.openai.editor_enabled') ? strip_tags((string) $post->body) : null);
+            $add($post->source_url, $post->status === 'draft' && ! \App\Support\EditorSettings::enabled() ? strip_tags((string) $post->body) : null);
         }
         // Sources already recorded on the post.
         foreach ((array) $post->sources as $s) {

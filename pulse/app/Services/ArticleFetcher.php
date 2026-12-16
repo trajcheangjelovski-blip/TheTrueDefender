@@ -114,14 +114,52 @@ class ArticleFetcher
         return $html ? $this->textFromHtml($html) : null;
     }
 
-    private function download(?string $url): ?string
+    /**
+     * extract() for a URL that came from a model-requested search: fetched only when it and every redirect
+     * point at public internet addresses (App\Support\UrlSafety), with the checked address pinned, at most
+     * 3 redirects and 2 MB. Anything else returns the empty result without a request.
+     */
+    public function extractPublic(?string $url): array
+    {
+        $empty = ['text' => null, 'image' => null, 'title' => null, 'site_name' => null, 'published_at' => null];
+        if (blank($url) || ! \App\Support\UrlSafety::isPublic($url)) {
+            return $empty;
+        }
+        $result = \Illuminate\Support\Facades\Cache::get($cacheKey = 'article-extract:v2:' . md5($url));
+        if (is_array($result)) {
+            return $result;
+        }
+        $host = (string) parse_url($url, PHP_URL_HOST);
+        $ip = \App\Support\UrlSafety::pinnedIp($host);
+        if ($ip === null) {
+            return $empty;
+        }
+        $html = $this->download($url, [
+            'allow_redirects' => ['max' => 3, 'protocols' => ['http', 'https'],
+                'on_redirect' => function ($request, $response, $uri) {
+                    if (! \App\Support\UrlSafety::isPublic((string) $uri)) {
+                        throw new \RuntimeException('redirect to a non-public address refused');
+                    }
+                }],
+            'curl' => [CURLOPT_RESOLVE => ["{$host}:443:{$ip}", "{$host}:80:{$ip}"], CURLOPT_MAXFILESIZE => 2_000_000],
+        ]);
+        if (! $html) {
+            return $empty;
+        }
+        $result = ['text' => $this->textFromHtml($html), 'image' => $this->ogImage($html)] + $this->metadata($html);
+        \Illuminate\Support\Facades\Cache::put($cacheKey, $result, now()->addHours(6));
+
+        return $result;
+    }
+
+    private function download(?string $url, array $options = []): ?string
     {
         if (blank($url) || ! Str::startsWith($url, ['http://', 'https://'])) {
             return null;
         }
 
         try {
-            return Http::timeout(20)
+            return Http::timeout(20)->withOptions($options)
                 ->withHeaders([
                     // A realistic browser UA + headers: many news sites serve a
                     // stripped-down page (or block) unknown bots, which is a big

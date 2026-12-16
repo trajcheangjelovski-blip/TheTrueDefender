@@ -119,7 +119,7 @@ class ResearchPipelineTest extends TestCase
                     'status' => 'ready', 'reporting_gaps' => []],
                 'fact_check' => $responses['fact_check'] ?? ['claims_checked' => 8, 'issues' => [], 'source_conflicts' => [], 'unverified' => [],
                     'source_support' => [['source' => 1, 'claims' => ['shooting confirmed']]], 'sensitive' => true, 'summary' => 'Verified.'],
-                'openai_source_editor' => $responses['openai_source_editor'] ?? ['hold_reason' => '', 'edits' => []],
+                'openai_source_editor' => $responses['openai_source_editor'] ?? ['decision' => 'approved', 'hold_reason' => '', 'concerns' => [], 'search_requests' => [], 'edits' => []],
                 default => [],
             };
 
@@ -472,24 +472,56 @@ class ResearchPipelineTest extends TestCase
         $post = $this->throughEditor(500);
         $this->assertArrayHasKey('openai_source_editor', $this->sent);
         $this->assertSame('ready', $post->review_status);
-        $this->assertSame('skipped', $post->research_package['openai_editor']['status']);
+        $this->assertSame('skipped', $post->research_package['openai_editor']['outcome']);
+        $this->assertSame('openai_unavailable', $post->research_package['openai_editor']['reason_code']);
         $this->assertSame($this->article(), $post->body);
+        $this->assertSame('skipped', \App\Models\EditorReview::sole()->outcome);   // recorded for the monitor
     }
 
     public function test_an_openai_correction_backed_by_a_source_is_applied_and_checked_again(): void
     {
-        $post = $this->throughEditor(['hold_reason' => '', 'edits' => [['field' => 'body', 'original' => 'Police confirmed point 1 about',
-            'replacement' => 'Officials said detail 1 of', 'source_index' => 0, 'quote' => 'detail 1 of the shooting']]]);
-        $this->assertSame('corrected', $post->research_package['openai_editor']['status'], json_encode($post->research_package['openai_editor']));
+        $post = $this->throughEditor(['decision' => 'corrected', 'hold_reason' => '', 'concerns' => [], 'search_requests' => [],
+            'edits' => [['type' => 'fact', 'field' => 'body', 'original' => 'Police confirmed point 1 about',
+                'replacement' => 'Officials said detail 1 of', 'source_index' => 0, 'quote' => 'detail 1 of the shooting', 'reason' => 'per the source']]]);
+        $this->assertSame('corrected', $post->research_package['openai_editor']['outcome'], json_encode($post->research_package['openai_editor']));
         $this->assertStringContainsString('<p>Officials said detail 1 of the shooting near Farragut Square', $post->body);
         $this->assertSame('ready', $post->review_status);
     }
 
     public function test_an_openai_hold_sends_the_article_to_manual_review(): void
     {
-        $post = $this->throughEditor(['hold_reason' => 'The sources disagree on where it happened.', 'edits' => []]);
+        $post = $this->throughEditor(['decision' => 'hold', 'hold_reason' => 'The sources disagree on where it happened.', 'concerns' => [], 'search_requests' => [], 'edits' => []]);
         $this->assertSame('manual_review', $post->review_status);
         $this->assertStringContainsString('OpenAI editor: The sources disagree', $post->research_package['hold_reason']);
-        $this->assertSame('held', $post->research_package['openai_editor']['status']);
+        $this->assertSame('held', $post->research_package['openai_editor']['outcome']);
+    }
+
+    public function test_an_openai_concern_it_could_not_settle_goes_back_to_the_local_rewrite_never_to_publication(): void
+    {
+        $post = $this->throughEditor(['decision' => 'approved', 'hold_reason' => '', 'search_requests' => [], 'edits' => [],
+            'concerns' => [['claim' => 'near Farragut Square', 'problem' => 'no source places it there']]]);
+        $this->assertSame('needs_rewrite', $post->review_status);
+        $this->assertSame('sent_back', $post->research_package['openai_editor']['outcome']);
+        $issue = collect($post->fact_check['issues'])->firstWhere('source', 'openai_editor');
+        $this->assertSame('critical', $issue['severity']);
+        $this->assertStringContainsString('OpenAI editor: no source places it there', $issue['problem']);
+        // The existing one-rewrite loop takes it, with the concern in the local model's findings.
+        $this->assertTrue(\App\Services\StorySynthesizer::fixableFactCheck($post));
+        $this->assertStringContainsString('near Farragut Square', \App\Services\StorySynthesizer::previousFindings($post));
+        $this->assertNotEmpty(\App\Support\PublishGate::failures($post));
+    }
+
+    public function test_the_admin_switch_turns_the_editor_on_without_a_restart(): void
+    {
+        $url = 'https://www.foxnews.com/us/a';
+        $other = 'https://www.apnews.com/a';
+        $this->pages([$url => $this->text('shooting'), $other => $this->text('shooting')]);
+        $this->ai($this->researchPackage());
+        config(['services.openai.editor_enabled' => false]);
+        Setting::put('openai_editor_enabled', '1');
+        \App\Support\EditorSettings::storeKey('sk-admin-saved-key-1234');
+        app(EditorialPipeline::class)->processDraft($post = $this->story([$url, $other]), 2);
+        $this->assertArrayHasKey('openai_source_editor', $this->sent);
+        $this->assertSame('approved', $post->refresh()->research_package['openai_editor']['outcome']);
     }
 }

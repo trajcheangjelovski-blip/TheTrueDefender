@@ -456,8 +456,55 @@ class WebResearcher
         }
     }
 
+    /**
+     * A search for the OpenAI editor: self-hosted SearXNG ONLY, never the paid provider, whatever is configured.
+     * Cached per query for 6 hours. Returns null when SearXNG is not configured or did not answer (so the caller
+     * can tell "research unavailable" from "nothing found").
+     *
+     * @param  ?string  $timeRange  day | week | month | year | null
+     * @return array<int,array{title:string,url:string,profile:?string}>|null
+     */
+    public function searxngSearch(string $query, int $count = 10, ?string $timeRange = null): ?array
+    {
+        $base = $this->searxngUrl();
+        if ($base === null || blank($query)) {
+            return null;
+        }
+        $cacheKey = 'searxng-editor:' . md5($count . '|' . $timeRange . '|' . Str::lower(trim($query)));
+        if (is_array($cached = \Illuminate\Support\Facades\Cache::get($cacheKey))) {
+            return $cached;
+        }
+        $failed = false;
+        $results = $this->searxng($base, $query, $count, ['time_range' => $timeRange], $failed);
+        if ($failed) {
+            return null;
+        }
+        \Illuminate\Support\Facades\Cache::put($cacheKey, $results, now()->addHours(6));
+
+        return $results;
+    }
+
+    /** Does the configured SearXNG answer? (admin status; cached 5 minutes) */
+    public function searxngStatus(): string
+    {
+        $base = $this->searxngUrl();
+        if ($base === null) {
+            return 'not configured';
+        }
+
+        return \Illuminate\Support\Facades\Cache::remember('searxng-status', now()->addMinutes(5), function () use ($base) {
+            try {
+                $ok = Http::timeout(8)->acceptJson()->get($base . '/search', ['q' => 'news', 'format' => 'json'])->successful();
+
+                return $ok ? 'connected' : 'not answering';
+            } catch (\Throwable) {
+                return 'not answering';
+            }
+        });
+    }
+
     /** One SearXNG query (JSON API), general + news results, de-duplicated by URL. */
-    private function searxng(string $base, string $query, int $count, array $extra = []): array
+    private function searxng(string $base, string $query, int $count, array $extra = [], bool &$failed = false): array
     {
         try {
             $res = Http::timeout(25)->acceptJson()->get($base . '/search', array_filter([
@@ -465,7 +512,7 @@ class WebResearcher
                 'format' => 'json',
                 'categories' => 'general,news',
                 'language' => 'en-US',
-                'time_range' => ($extra['freshness'] ?? null) === 'pd' ? 'day' : null,   // Brave "past day"
+                'time_range' => $extra['time_range'] ?? (($extra['freshness'] ?? null) === 'pd' ? 'day' : null),   // Brave "past day"
             ]))->throw()->json();
 
             return collect($res['results'] ?? [])
@@ -474,6 +521,7 @@ class WebResearcher
                 ->unique('url')->take($count)->values()->all();
         } catch (\Throwable $e) {
             Log::warning('Web search failed (searxng): ' . $e->getMessage());
+            $failed = true;
 
             return [];
         }
@@ -484,6 +532,12 @@ class WebResearcher
         $h = Str::lower((string) parse_url($url, PHP_URL_HOST));
 
         return Str::startsWith($h, 'www.') ? substr($h, 4) : $h;
+    }
+
+    /** The comparable host of a URL (lower case, without "www."). */
+    public function hostOf(string $url): string
+    {
+        return $this->host($url);
     }
 
     public function blockedHost(string $host): bool

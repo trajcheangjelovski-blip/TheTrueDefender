@@ -67,6 +67,10 @@ class AiClient
     public function json(string $stage, string $system, string $user, array $properties, ?string $model = null, int $timeout = 150, ?string $reasoningEffort = null): ?array
     {
         $this->lastError = null;
+        $this->lastOutcome = 'not_sent';
+        $this->lastHttpStatus = null;
+        $this->lastErrorCode = null;
+        $this->lastCall = null;
         if ($this->maxCalls !== null && $this->attempts >= $this->maxCalls) {
             $this->lastError = 'call limit reached';
 
@@ -88,8 +92,9 @@ class AiClient
                 return null;
             }
         }
-        $editor = $stage === 'openai_source_editor';
-        $key = $editor ? config('services.openai.editor_key') : \App\Support\AiEndpoint::key();
+        $editor = in_array($stage, self::EDITOR_STAGES, true);
+        // The OpenAI editor has its own key (encrypted admin setting, else .env), never the Ollama/engine one.
+        $key = $editor ? \App\Support\EditorSettings::key() : \App\Support\AiEndpoint::key();
         if (blank($key)) {
             $this->lastError = 'no OpenAI key configured';
 
@@ -111,7 +116,7 @@ class AiClient
                     ...($reasoningEffort ? ['reasoning_effort' => $reasoningEffort] : []),
                     ...($editor ? ['max_completion_tokens' => self::editorMaxTokens(), 'store' => false] : ($this->maxCompletionTokens === null ? [] : ['max_completion_tokens' => $this->maxCompletionTokens])),
                     // Flex: half price, slower, sometimes refused (a refused request is not billed).
-                    ...($editor && config('services.openai.editor_flex') ? ['service_tier' => 'flex'] : []),
+                    ...($editor && \App\Support\EditorSettings::flex() ? ['service_tier' => 'flex'] : []),
                     'messages' => [
                         ['role' => 'system', 'content' => $system],
                         ['role' => 'user', 'content' => $user],
@@ -133,25 +138,51 @@ class AiClient
 
             $this->record($stage, (array) $response->json('usage', []), (string) ($response->json('model') ?: $model),
                 $response->json('service_tier') === 'flex' ? 0.5 : 1.0);
+            $this->lastOutcome = 'ok';
             if (data_get($response->json(), 'choices.0.finish_reason') === 'length') {
                 $this->lastError = "{$model}: output was cut off (length)";
+                $this->lastOutcome = 'truncated';
 
                 return null; // an output cap must never turn a truncated preview into an article
             }
             $data = json_decode((string) data_get($response->json(), 'choices.0.message.content', ''), true);
             if (! is_array($data)) {
                 $this->lastError = "{$model}: unparseable output";
+                $this->lastOutcome = 'unparseable';
             }
 
             return is_array($data) ? $data : null;
+        } catch (\Illuminate\Http\Client\RequestException $e) {
+            // Answered with an HTTP error (rate limit, bad key, no balance, outage): not billed.
+            $this->lastOutcome = 'http_error';
+            $this->lastHttpStatus = $e->response->status();
+            $this->lastErrorCode = (string) ($e->response->json('error.code') ?? $e->response->json('error.type') ?? '');
+            $this->lastError = "{$model}: HTTP {$this->lastHttpStatus}" . ($this->lastErrorCode ? " ({$this->lastErrorCode})" : '');
+            Log::warning("AI call [{$stage}] failed: {$this->lastError}");
+
+            return null;
         } catch (\Throwable $e) {
-            // The message never contains the API key (it is sent only as a header).
+            // No answer (timeout, dropped connection). The message never contains the API key (it is sent only as a header).
+            $this->lastOutcome = 'no_response';
             $this->lastError = "{$model}: " . \Illuminate\Support\Str::limit($e->getMessage(), 200);
             Log::warning("AI call [{$stage}] failed: " . $e->getMessage());
 
             return null;
         }
     }
+
+    /** Stages that go to OpenAI with the editor's own key, whatever AI server the pipeline uses. */
+    public const EDITOR_STAGES = ['openai_source_editor', 'openai_editor_research'];
+
+    /** How the last call ended: ok | truncated | unparseable | http_error | no_response | not_sent. */
+    public ?string $lastOutcome = null;
+
+    public ?int $lastHttpStatus = null;
+
+    public ?string $lastErrorCode = null;
+
+    /** The last call's billed usage: [model, prompt_tokens, completion_tokens, usd]. */
+    public ?array $lastCall = null;
 
     public function lastError(): ?string
     {
@@ -191,7 +222,7 @@ class AiClient
     /** The editor's output cap (reasoning tokens count toward it). */
     public static function editorMaxTokens(): int
     {
-        return max(500, (int) config('services.openai.editor_max_tokens', 3000));
+        return \App\Support\EditorSettings::maxTokens();
     }
 
     /** $factor: 0.5 for a request served at the Flex tier (half the standard price). */
@@ -202,6 +233,7 @@ class AiClient
         $cached = min($p, (int) data_get($u, 'prompt_tokens_details.cached_tokens', 0));
         $price = \App\Support\AiModels::price($model);
         $usd = $price ? $factor * (($p - $cached) * $price[0] + $cached * $price[1] + $c * $price[2]) / 1_000_000 : 0.0;
+        $this->lastCall = ['model' => $model, 'prompt_tokens' => $p, 'completion_tokens' => $c, 'usd' => $usd, 'priced' => (bool) $price];
         if (! $price) {
             $this->usage['unpriced_tokens'] += $p + $c;
         }

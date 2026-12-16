@@ -142,42 +142,68 @@ The admin shows an **SEO score** for every post and page, and (once connected) t
   (add `COPY . .` + `composer install` to the Dockerfile and drop the code bind
   mounts) instead of the git-pull flow above.
 
-### Source-backed OpenAI editing on the local-ai branch
+### OpenAI editor (optional; Ollama stays the writer)
 
-Keep your existing Ollama endpoint, search provider and image settings. Put the dedicated editor
-key in the deployment environment (`pulse/.env` for Compose). This key goes to OpenAI only.
+Everything is set in **Admin → Settings → OpenAI Editor** (admins with `manage_settings` only) and
+takes effect on the next article: no SSH, restart or `.env` edit. The page holds the on/off switch,
+the editor's own API key (stored encrypted with APP_KEY, shown only as `sk-…abcd`, replaceable or
+removable, separate from the Ollama/AI-engine settings), a free **Test API connection** button
+(asks OpenAI for the model's details; no completion, no charge), the model, the monthly limit
+(default $9) with this month's spend and what remains, SearXNG research, the article priority
+mode, the fallback and the pause after a failure. **Admin → Settings → OpenAI Editorial Monitor**
+lists every review: local draft vs corrected text (highlighted), reasons, evidence quotes,
+sources, searches, tokens, cost, time, and why anything was skipped, sent back or held.
+
+`.env` values are only the fallback when nothing is saved in the admin page:
 
 ```dotenv
 PULSE_OPENAI_EDITOR_ENABLED=false
-PULSE_OPENAI_EDITOR_KEY=
-PULSE_OPENAI_EDITOR_MODEL=gpt-5.4          # admin setting openai_editor_model wins
-PULSE_OPENAI_EDITOR_MONTHLY_USD=9          # hard monthly limit; admin setting openai_editor_monthly_usd wins
-PULSE_OPENAI_EDITOR_FLEX=false             # half-price Flex tier, only if the model supports it
+PULSE_OPENAI_EDITOR_KEY=                   # used only when no key is saved in the admin page
+PULSE_OPENAI_EDITOR_MODEL=gpt-5.4
+PULSE_OPENAI_EDITOR_MONTHLY_USD=9
+PULSE_OPENAI_EDITOR_RESEARCH=false
+PULSE_OPENAI_EDITOR_FLEX=false
 PULSE_OPENAI_EDITOR_REASONING=low
 PULSE_OPENAI_EDITOR_MAX_TOKENS=3000
 ```
 
-What it does: after the local model has written and checked a draft, one gpt-5.4 request
-compares every fact with the source passages and rewrites only what is wrong (the phrase,
-sentence or paragraph). Every rewritten passage must quote a source word for word; a correction
-without proof, or one that would touch a link or other markup, is dropped and the rest apply.
-The corrected draft is fact-checked again locally before the usual publication workflow.
+Flow, after Ollama has written the draft and the local fact-check passed it:
 
-The local model always carries on: no key, the monthly limit, an outage, a cut-off or unusable
-reply, or overlapping corrections skip the editor and the draft goes on unchanged. Only the
-editor's own finding that the central event is unsupported or that the sources disagree about
-it holds the article for manual review. The outcome, the corrections and the cost are stored in
-the research package under `openai_editor`.
+1. gpt-5.4 reviews the draft against the source passages, with the current date and time
+   (America/New_York) and every source's dates, and answers **approved**, **corrected**,
+   **needs_research** or **hold**.
+2. needs_research (only if research is on): Laravel runs up to 2 searches on the self-hosted
+   SearXNG (never Brave/Google, never OpenAI web search), fetches only public pages (no private
+   or internal addresses, no redirects to them), drops copies and sources already used, keeps
+   the most relevant paragraphs of readable articles (search snippets never count), removes
+   text that tries to instruct the model, and asks gpt-5.4 for one final review.
+3. Every factual correction must quote its source word for word; "style" corrections (headline,
+   grammar, clarity, SEO/social text) may not add a number, name or quotation. Anything else is
+   rejected. The corrected draft is fact-checked locally again, then the usual publication gates.
 
-Spending: each call's billed tokens are priced at the model's own rate (`AiModels::PRICES`, Flex
-at half) and added to this month's total in the settings table (`openai_editor_usd_YYYY-MM`).
-A call goes ahead only if its worst case (48 KB input limit, full output cap) still fits the
-monthly limit, so the month's spend stays under the limit plus at most one call.
+At most 2 OpenAI calls and 2 searches per article attempt. Outcomes:
 
-After deploying the code, loading the environment and refreshing cached configuration
-(`php artisan config:cache`), run `php artisan posts:preview-editor ARTICLE_ID` inside the
-application container. It prints the corrections it would make and the cost, and saves nothing.
-The preview is a paid request and counts toward the monthly limit. On an older article it uses
-source pages as available today. Then set `PULSE_OPENAI_EDITOR_ENABLED=true`, refresh cached
-configuration and reload the app and queue workers. Existing articles are not backfilled.
-To turn off paid editing, set the flag to false and do the same.
+- OpenAI unavailable **before** raising a concern (no key, budget, outage, rate limit, no
+  balance, timeout, unusable reply, not a priority article): the local result stands (or is held
+  if the fallback is set to "Hold"). After a failed call the editor pauses (default 15 minutes,
+  at least an hour for a rejected key or no balance) and resumes by itself.
+- A concern it raised but could not settle (research unavailable, budget gone before the final
+  call, the final call failed, no evidence, a rejected correction): never published as is. It
+  goes back to Ollama as fact-check findings for one re-researched rewrite; if that still fails,
+  manual review.
+- Central claim unsupported or credible sources conflict: manual review.
+
+Budget: every call first reserves its worst case (input size + full output cap) in the
+`openai_editor_ledger` table under a lock, and goes ahead only if this month's charges plus all
+open reservations still fit the limit, so parallel workers cannot overshoot it. It is then settled
+at the billed price (Flex at half), released if OpenAI refused it, or charged in full if no answer
+came (it may have been billed). The limit and the model are never changed automatically. When the
+projected month would exceed the limit, "Automatic" priority mode reviews only priority articles
+(breaking, politics, courts, elections, money, allegations, conflicting evidence, a shaky local
+fact-check, many dates/figures).
+
+Deploy: `php artisan migrate --force` (two new tables), `php artisan config:cache`, reload the app
+(`kill -USR2 1`) and `php artisan queue:restart`. Preview one article without saving anything:
+
+- `php artisan posts:preview-editor ID --mock --research`: free (fake OpenAI replies), real SearXNG.
+- `php artisan posts:preview-editor ID --research`: REAL, PAID call(s), counted in the monthly limit.
