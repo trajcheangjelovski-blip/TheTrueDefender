@@ -700,9 +700,10 @@ class OpenAiEditorTest extends TestCase
         $this->assertContains('Sunday, Dec. 20, 2026', $in['now']['calendar']);
         $this->assertContains('Wednesday, Dec. 16, 2026 (today)', $in['now']['calendar']);
         $prompt = SourceEditor::prompt(false, true);
-        foreach (['"could" hit', 'now.calendar', 'credits that originator', 'options.copied_wording'] as $rule) {
+        foreach (['EVERY body paragraph including the first', 'now.calendar', 'credit that originator', 'Rewrite EVERY listed'] as $rule) {
             $this->assertStringContainsString($rule, $prompt);
         }
+        $this->assertStringNotContainsString('copied_wording', SourceEditor::prompt(false, false));   // fact-only mode: no rewording
     }
 
     public function test_the_original_report_replaces_a_republished_copy(): void

@@ -88,6 +88,7 @@ final class SourceEditor
     {
         return self::PROMPT
             . ($improvements ? self::STYLE : "\nMake only fact edits: no style edits in this review.\n")
+            . self::CHECKLIST . ($improvements ? self::CHECKLIST_COPY : '')
             . ($second ? self::SECOND : ($followUp ? self::FOLLOW_UP : self::FIRST));
     }
 
@@ -261,13 +262,6 @@ court terms (temporary order vs final ruling, charged vs convicted, suspect vs d
 currencies, percentages; wrong names, places, ages; quotations not in the sources or altered; unsupported
 allegations; a headline that claims more than the body; missing context that changes the meaning; sources that
 disagree; background the sources do not support; facts superseded by a newer development in the sources.
-Forecasts, projections and possibilities keep the source's certainty: where a source says a storm "could" hit or
-something is "expected", the headline, excerpt, body and meta text may not say it "will" happen; fix each such
-place (type fact, quoting the hedged source passage).
-Days: where the draft names a day only by weekday ("Sunday") or as today/tomorrow/this weekend, add its date from
-now.calendar, for example "Sunday, Dec. 20" (type fact, quoting the source passage that names the day).
-Credit: where a source says its information comes from another outlet, agency or forecaster ("according to the FOX
-Forecast Center"), our text credits that originator, not only the outlet that republished it.
 Never name a minor accused or charged with a crime. Never invent a source, quotation, date or URL.
 Corrections: return exact replacements. Each "original" is copied literally from one field, appears exactly once
 there and overlaps no other edit; in the body it never includes HTML tags or spans a link (fix the text on each
@@ -285,9 +279,30 @@ PROMPT;
 You may also make type "style" edits where they clearly improve the article: an accurate, engaging (never
 sensational) headline; a stronger opening; grammar and natural American English; clarity; repetition; robotic
 or filler phrasing; weak transitions; generic background; the search title, meta description and social text.
-A style edit adds no new fact, number, name or quotation (checked in code). Keep them few and targeted.
-options.copied_wording lists draft sentences that repeat a source's wording: rewrite each in our own words and
-sentence structure (style edits: same facts, names and figures; quotations stay exact).
+A style edit adds no new fact, number, name or quotation (checked in code). Keep them few and targeted, except
+for copied wording (checklist item 4).
+
+PROMPT;
+
+    /** Required checks, last before the decision so a small model does not skip them (16 Dec 2026, storm article). */
+    private const CHECKLIST = <<<'PROMPT'
+Required checks. Go through every item before deciding; each problem found is an edit, never an approval:
+1. Certainty. A forecast, projection or possibility keeps the source's certainty. Find every place (headline,
+   excerpt, EVERY body paragraph including the first, social text, meta title and description) that says something
+   "will" happen where the source says it "could", "may", "is expected to" or "forecasters say". Fix each one
+   (type fact, quoting the hedged source passage).
+2. Dates. Find every event day given only as a weekday ("Sunday", "by Sunday and Monday") or as today, tomorrow or
+   this weekend, and add the date from now.calendar: "Sunday, Dec. 20" (type fact, quoting the source passage that
+   names the day).
+3. Credit. If a source says its information comes from another outlet, agency or forecaster ("according to the FOX
+   Forecast Center"), our text must credit that originator; replace "according to [the outlet that republished
+   it]" with the originator (type fact, quoting the passage that names it).
+
+PROMPT;
+
+    private const CHECKLIST_COPY = <<<'PROMPT'
+4. Copied wording. options.copied_wording lists draft sentences that repeat a source's wording. Rewrite EVERY listed
+   sentence in our own words and sentence structure (type style: same facts, names and figures; quotations exact).
 
 PROMPT;
 
