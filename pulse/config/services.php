@@ -51,6 +51,9 @@ return [
         // Let the editor ask for up to two extra SearXNG searches (never a paid search). Off by default;
         // everything here is overridden by Admin → Settings → OpenAI Editor, which needs no restart.
         'editor_research' => (bool) env('PULSE_OPENAI_EDITOR_RESEARCH', false),
+        // cascade: editor_first_model reviews every article, editor_model gives a second opinion where it is unsure.
+        'editor_strategy' => env('PULSE_OPENAI_EDITOR_STRATEGY', 'cascade'),
+        'editor_first_model' => env('PULSE_OPENAI_EDITOR_FIRST_MODEL', 'gpt-5.4-mini'),
         // OpenAI-compatible server. Default OpenAI; local Ollama: http://host.docker.internal:11434/v1
         'base_url' => env('PULSE_AI_BASE_URL', 'https://api.openai.com/v1'),
         'local_model' => env('PULSE_AI_LOCAL_MODEL', 'qwen3.5:9b-q8_0'),

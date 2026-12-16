@@ -56,6 +56,8 @@ class ManageOpenAiEditor extends Page implements HasForms
         $this->form->fill([
             'openai_editor_enabled' => EditorSettings::enabled(),
             'new_key' => '',
+            'openai_editor_strategy' => EditorSettings::strategy(),
+            'openai_editor_first_model' => EditorSettings::firstModel(),
             'openai_editor_model' => EditorSettings::model(),
             'openai_editor_monthly_usd' => EditorSettings::monthlyLimit(),
             'openai_editor_research' => EditorSettings::researchEnabled(),
@@ -89,9 +91,17 @@ class ManageOpenAiEditor extends Page implements HasForms
                     TextInput::make('new_key')->label('New API key')->password()->autocomplete('new-password')
                         ->placeholder('Leave blank to keep the current key')
                         ->helperText('Used only by the OpenAI editor, never by Ollama or other AI settings. Stored encrypted; after saving only the last 4 characters are shown.'),
-                    Select::make('openai_editor_model')->label('Model')->native(false)
-                        ->options(array_combine(EditorSettings::MODELS, array_map(fn ($m) => $m . ' — $' . AiModels::price($m)[0] . ' in / $' . AiModels::price($m)[2] . ' out per 1M tokens', EditorSettings::MODELS)))
-                        ->helperText('gpt-5.4 is recommended. The model is never changed automatically.'),
+                    Select::make('openai_editor_strategy')->label('How articles are checked')->native(false)
+                        ->options(EditorSettings::STRATEGIES)->live()
+                        ->helperText('Recommended: every article gets a cheap first check, and the main model looks again only where the first check is unsure, with money kept aside so the first check covers the whole month.')
+                        ->columnSpanFull(),
+                    Select::make('openai_editor_first_model')->label('First check (every article)')->native(false)
+                        ->options($this->modelOptions())
+                        ->visible(fn (callable $get) => $get('openai_editor_strategy') === 'cascade')
+                        ->helperText('gpt-5.4-mini recommended (about a third of the price).'),
+                    Select::make('openai_editor_model')->label(fn (callable $get) => $get('openai_editor_strategy') === 'cascade' ? 'Second opinion (where the first check is unsure)' : 'Model')->native(false)
+                        ->options($this->modelOptions())
+                        ->helperText('gpt-5.4 recommended. Models are never changed automatically.'),
                     Select::make('openai_editor_reasoning')->label('Reasoning effort')->native(false)
                         ->options(['low' => 'low (recommended, cheapest)', 'medium' => 'medium', 'high' => 'high']),
                 ])->columns(2),
@@ -105,8 +115,12 @@ class ManageOpenAiEditor extends Page implements HasForms
                         ->content(fn () => sprintf('$%.2f spent · $%.2f reserved for calls in progress · $%.2f remaining of $%.2f',
                             EditorBudget::charged(), max(0, EditorBudget::spent() - EditorBudget::charged()), EditorBudget::remaining(), EditorBudget::limit())),
                     Placeholder::make('projection')->label('Projection')
-                        ->content(fn () => sprintf('At this month\'s pace: $%.2f by month end · reviewing every article: $%.2f (%.1f articles/day × $%.3f per review)',
-                            EditorPriority::projectedMonthEnd(), EditorPriority::projectedMonthEnd(true), EditorPriority::articlesPerDay(), EditorPriority::averageReviewUsd())),
+                        ->content(fn () => EditorSettings::strategy() === 'cascade'
+                            ? sprintf('At this month\'s pace: $%.2f by month end · kept aside so the first check covers every article until month end: $%.2f (%.1f articles/day × $%.4f each) · available for second opinions now: $%.2f',
+                                EditorPriority::projectedMonthEnd(), EditorPriority::monthReserve(), EditorPriority::articlesPerDay(), EditorPriority::firstReviewUsd(),
+                                max(0, EditorBudget::limit() - EditorBudget::spent() - EditorPriority::monthReserve()))
+                            : sprintf('At this month\'s pace: $%.2f by month end · reviewing every article: $%.2f (%.1f articles/day × $%.3f per review)',
+                                EditorPriority::projectedMonthEnd(), EditorPriority::projectedMonthEnd(true), EditorPriority::articlesPerDay(), EditorPriority::averageReviewUsd())),
                     Select::make('openai_editor_priority_mode')->label('Which articles to review')->native(false)
                         ->options(EditorSettings::PRIORITY_MODES)
                         ->helperText('Priority: breaking, politics and government, courts, elections, money, allegations, conflicting evidence, a shaky local fact-check, many dates and figures.'),
@@ -133,6 +147,11 @@ class ManageOpenAiEditor extends Page implements HasForms
                     Toggle::make('openai_editor_detailed_log')->label('Detailed editorial logging'),
                 ])->columns(2),
         ])->statePath('data');
+    }
+
+    private function modelOptions(): array
+    {
+        return array_combine(EditorSettings::MODELS, array_map(fn ($m) => $m . ' — $' . AiModels::price($m)[0] . ' in / $' . AiModels::price($m)[2] . ' out per 1M tokens', EditorSettings::MODELS));
     }
 
     protected function getHeaderActions(): array
@@ -162,12 +181,24 @@ class ManageOpenAiEditor extends Page implements HasForms
     public function testConnection(): void
     {
         $key = trim((string) ($this->data['new_key'] ?? '')) ?: EditorSettings::key();
-        $model = (string) ($this->data['openai_editor_model'] ?? EditorSettings::model());
         if (blank($key)) {
             Notification::make()->title('No API key to test')->warning()->send();
 
             return;
         }
+        $models = [(string) ($this->data['openai_editor_model'] ?? EditorSettings::model())];
+        if (($this->data['openai_editor_strategy'] ?? EditorSettings::strategy()) === 'cascade') {
+            array_unshift($models, (string) ($this->data['openai_editor_first_model'] ?? EditorSettings::firstModel()));
+        }
+        foreach (array_unique($models) as $model) {
+            if (! $this->testModel($key, $model)) {
+                return;   // a rejected key fails the same way for every model
+            }
+        }
+    }
+
+    private function testModel(string $key, string $model): bool
+    {
         try {
             $r = Http::withToken($key)->timeout(15)->acceptJson()->withOptions(['allow_redirects' => false])
                 ->get(\App\Support\AiEndpoint::OPENAI . '/models/' . rawurlencode($model));
@@ -182,12 +213,15 @@ class ManageOpenAiEditor extends Page implements HasForms
             [$title, $ok] = ['Could not reach OpenAI (network or timeout)', false];
         }
         Notification::make()->title($title)->{$ok ? 'success' : 'danger'}()->send();
+
+        return $ok;
     }
 
     public function save(): void
     {
         $state = $this->form->getState();
-        if (! in_array($state['openai_editor_model'], EditorSettings::MODELS, true) || ! AiModels::price($state['openai_editor_model'])) {
+        $models = [$state['openai_editor_model'], $state['openai_editor_first_model'] ?? EditorSettings::firstModel()];
+        if (array_diff($models, EditorSettings::MODELS) || in_array(null, array_map(fn ($m) => AiModels::price($m), $models), true)) {
             Notification::make()->title('Choose a model with a known price, so its spending can be limited.')->danger()->send();
 
             return;

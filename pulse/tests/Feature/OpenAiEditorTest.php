@@ -53,6 +53,7 @@ class OpenAiEditorTest extends TestCase
         Setting::put('searxng_url', 'http://searxng.test');
         Setting::put('openai_editor_research', '1');
         Setting::put('openai_editor_priority_mode', 'all');
+        Setting::put('openai_editor_strategy', 'single');   // the cascade has its own tests below
 
         Http::fake([
             'api.openai.com/*' => function ($request) {
@@ -66,7 +67,7 @@ class OpenAiEditorTest extends TestCase
                 }
                 $content = is_string($r) ? substr($r, 4) : json_encode($r);
 
-                return Http::response(['model' => 'gpt-5.4', 'usage' => ['prompt_tokens' => 4000, 'completion_tokens' => 800],
+                return Http::response(['model' => $request->data()['model'] ?? 'gpt-5.4', 'usage' => ['prompt_tokens' => 4000, 'completion_tokens' => 800],
                     'choices' => [['finish_reason' => 'stop', 'message' => ['content' => $content]]]]);
             },
             'searxng.test/*' => function ($request) {
@@ -615,6 +616,156 @@ class OpenAiEditorTest extends TestCase
         Livewire::actingAs($admin)->test(ManageOpenAiEditor::class)->call('testConnection')
             ->assertNotified('Connected: gpt-5.4 is available to this key');
         Http::assertSent(fn ($r) => $r->method() === 'GET' && str_ends_with($r->url(), '/models/gpt-5.4'));
+    }
+
+    // ── Cascade: gpt-5.4-mini on every article, gpt-5.4 where it is unsure ──
+
+    private function cascade(): void
+    {
+        Setting::put('openai_editor_strategy', 'cascade');
+        $this->travelTo(\Carbon\Carbon::parse('2026-12-02 00:00:00', 'UTC'));   // 30 days left: reserve 12/day × 30 × $0.012 × 1.25 = $5.40
+    }
+
+    public function test_cascade_a_sure_first_check_is_the_only_call(): void
+    {
+        $this->cascade();
+        $this->replies = [self::reply('corrected', [self::fact('52-48', '51-49', 0, 'passed the farm bill 51-49 on Tuesday')])];
+        $r = $this->review();
+        $this->assertSame('corrected', $r['outcome']);
+        $this->assertCount(1, $this->calls);
+        $this->assertSame('gpt-5.4-mini', $this->calls[0]['model']);
+        $this->assertSame('first_review', EditorLedgerEntry::sole()->stage);
+        // 4000 in × $0.75 + 800 out × $4.50 per 1M = $0.0066
+        $this->assertEqualsWithDelta(0.0066, EditorBudget::spent(), 0.00001);
+        $this->assertNull(EditorReview::sole()->second_opinion);
+    }
+
+    public function test_cascade_a_concern_gets_a_second_opinion_on_the_corrected_draft(): void
+    {
+        $this->cascade();
+        $this->replies = [
+            self::reply('corrected', [self::fact('52-48', '51-49', 0, 'passed the farm bill 51-49 on Tuesday')], [], [['claim' => 'vote expected next week', 'problem' => 'not sure of the timing']]),
+            self::reply('approved'),
+        ];
+        $r = $this->review();
+        $this->assertSame('corrected', $r['outcome']);   // mini's verified fix stands; gpt-5.4 settled the doubt
+        $this->assertCount(2, $this->calls);
+        $this->assertSame('gpt-5.4', $this->calls[1]['model']);
+        $this->assertSame('openai_editor_second', $this->calls[1]['response_format']['json_schema']['name']);
+        $input = json_decode($this->calls[1]['messages'][1]['content'], true);
+        $this->assertStringContainsString('51-49', $input['draft']['body']);
+        $this->assertSame('vote expected next week', $input['options']['open_questions'][0]['claim']);
+        $this->assertStringContainsString('final reviewer', $this->calls[1]['messages'][0]['content']);
+        $review = EditorReview::sole();
+        $this->assertSame('gpt-5.4-mini → gpt-5.4', $review->model);
+        $this->assertSame('corrected → approved', $review->decision);
+        $this->assertStringContainsString('raised 1 concern', $review->second_opinion);
+        $this->assertSame(['first_review', 'second_opinion'], EditorLedgerEntry::orderBy('id')->pluck('stage')->all());
+    }
+
+    public function test_cascade_research_runs_before_the_second_opinion_within_two_calls(): void
+    {
+        $this->cascade();
+        $this->searx = [['url' => 'https://www.reuters.com/a', 'title' => 'A']];
+        $this->pages['https://www.reuters.com/a'] = $this->page('The House will vote on the farm bill on Thursday, Dec. 17, leaders said.');
+        $this->replies = [
+            self::reply('needs_research', [], [self::search('farm bill House vote date')], [['claim' => 'next week', 'problem' => 'date unclear']]),
+            self::reply('corrected', [self::fact('a vote is expected next week', 'a vote is scheduled for Thursday', 1, 'The House will vote on the farm bill on Thursday')]),
+        ];
+        $r = $this->review();
+        $this->assertSame('corrected', $r['outcome'], json_encode($r['report']));
+        $this->assertCount(2, $this->calls);
+        $this->assertCount(1, $this->searxRequests);
+        $this->assertSame('gpt-5.4', $this->calls[1]['model']);
+        $this->assertSame('gpt-5.4', EditorReview::sole()->edits[0]['by']);
+    }
+
+    public function test_cascade_a_false_hold_by_the_first_check_is_overruled(): void
+    {
+        $this->cascade();
+        $this->replies = [self::reply('hold', [], [], [], 'Unsure the vote happened.'), self::reply('approved')];
+        $r = $this->review();
+        $this->assertSame('approved', $r['outcome']);
+        $this->assertSame('hold → approved', EditorReview::sole()->decision);
+    }
+
+    public function test_cascade_a_hold_stands_when_the_second_opinion_fails(): void
+    {
+        $this->cascade();
+        $this->replies = [self::reply('hold', [], [], [], 'No source reports the vote.'), 500];
+        $r = $this->review();
+        $this->assertSame('held', $r['outcome']);
+        $this->assertStringContainsString('No source reports the vote.', $r['reason']);
+    }
+
+    public function test_cascade_a_failed_mini_correction_is_settled_by_the_second_opinion(): void
+    {
+        $this->cascade();
+        $this->replies = [
+            self::reply('corrected', [self::fact('52-48', '50-50', 0, 'passed the farm bill 50-50')]),   // quote not in the source
+            self::reply('corrected', [self::fact('52-48', '51-49', 0, 'passed the farm bill 51-49 on Tuesday')]),
+        ];
+        $r = $this->review();
+        $this->assertSame('corrected', $r['outcome']);
+        $this->assertStringContainsString('farm bill 51-49 on Tuesday', $r['draft']['body']);
+        $this->assertStringContainsString('failed the source check', EditorReview::sole()->second_opinion);
+    }
+
+    public function test_cascade_the_month_reserve_blocks_the_second_opinion_not_the_first_check(): void
+    {
+        $this->cascade();
+        Setting::put('openai_editor_monthly_usd', '5');   // below the $5.40 the first checks need for the month
+        $this->replies = [self::reply('approved', [], [], [['claim' => '52-48', 'problem' => 'tally unclear']])];
+        $r = $this->review();
+        $this->assertSame('sent_back', $r['outcome']);   // never published past the doubt
+        $this->assertSame('second_opinion_budget', $r['reason_code']);
+        $this->assertCount(1, $this->calls);
+        $this->assertStringContainsString('budget kept for first reviews', EditorReview::sole()->second_opinion);
+
+        // An article mini is sure about is still checked.
+        $this->replies = [self::reply('approved')];
+        $this->assertSame('approved', $this->review()['outcome']);
+    }
+
+    public function test_cascade_searxng_down_still_gets_the_second_opinion(): void
+    {
+        $this->cascade();
+        $this->searx = 503;
+        $this->replies = [self::reply('needs_research', [], [self::search('farm bill vote')]), self::reply('approved')];
+        $r = $this->review();
+        $this->assertSame('approved', $r['outcome']);
+        $this->assertCount(2, $this->calls);
+        $this->assertStringContainsString('SearXNG did not answer', EditorReview::sole()->second_opinion);
+    }
+
+    public function test_priority_needs_a_strong_reason_or_three(): void
+    {
+        $this->assertFalse(\App\Support\EditorPriority::isPriority(['politics and government']));
+        $this->assertFalse(\App\Support\EditorPriority::isPriority(['politics and government', 'financial or economic']));
+        $this->assertTrue(\App\Support\EditorPriority::isPriority(['politics and government', 'financial or economic', 'many dates and figures']));
+        $this->assertTrue(\App\Support\EditorPriority::isPriority(['courts and legal']));
+        $minor = ['issues' => [['severity' => 'minor', 'claim' => 'x', 'problem' => 'y']], 'unverified' => ['one']];
+        $this->assertNotContains('low local fact-check confidence', \App\Support\EditorPriority::reasons(null, ['headline' => 'Zoo', 'body' => 'A giraffe.'], $minor));
+        $major = ['issues' => [['severity' => 'major', 'claim' => 'x', 'problem' => 'y']]];
+        $this->assertContains('low local fact-check confidence', \App\Support\EditorPriority::reasons(null, ['headline' => 'Zoo', 'body' => 'A giraffe.'], $major));
+    }
+
+    public function test_the_settings_page_sets_up_the_cascade_and_tests_both_models(): void
+    {
+        $admin = \App\Models\User::factory()->create();
+        $admin->assignRole(\Spatie\Permission\Models\Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']));
+        Cache::put('searxng-status', 'connected', 60);
+        Setting::put('openai_editor_strategy', 'cascade');
+        Livewire::actingAs($admin)->test(ManageOpenAiEditor::class)
+            ->assertSet('data.openai_editor_first_model', 'gpt-5.4-mini')
+            ->assertSet('data.openai_editor_model', 'gpt-5.4')
+            ->call('testConnection')
+            ->set('data.openai_editor_first_model', 'gpt-5.4-mini')
+            ->call('save');
+        $this->assertSame('gpt-5.4-mini', EditorSettings::firstModel());
+        Http::assertSent(fn ($r) => $r->method() === 'GET' && str_ends_with($r->url(), '/models/gpt-5.4-mini'));
+        Http::assertSent(fn ($r) => $r->method() === 'GET' && str_ends_with($r->url(), '/models/gpt-5.4'));
+        $this->actingAs($admin)->get(ManageOpenAiEditor::getUrl())->assertOk()->assertSee('First check (every article)')->assertSee('kept aside');
     }
 
     // ── Corrections stay exact ──────────────────────────────────────────

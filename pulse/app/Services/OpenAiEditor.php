@@ -13,8 +13,11 @@ use Illuminate\Support\Facades\Log;
 use UnexpectedValueException;
 
 /**
- * The OpenAI editor's review of one locally approved draft (gpt-5.4 by default). Ollama stays the writer and
- * the publisher; this is an optional senior editor.
+ * The OpenAI editor's review of one locally approved draft. Ollama stays the writer and the publisher; this is
+ * an optional senior editor. Two strategies (OpenAI Editor settings):
+ *  - cascade (default): gpt-5.4-mini reviews every article; gpt-5.4 gives a second opinion only where mini is
+ *    unsure, and only with budget beyond what mini needs for the rest of the month (secondOpinion()).
+ *  - single: one model for everything, as below.
  *
  *   1. review the draft against its sources → approved | corrected | needs_research | hold
  *   2. needs_research → Laravel runs up to 2 SearXNG searches (EditorResearch) and fetches readable passages
@@ -47,6 +50,7 @@ final class OpenAiEditor
         'research_unavailable' => 'Research unavailable (SearXNG)',
         'research_disabled' => 'Research switched off',
         'budget_exhausted' => 'Monthly budget exhausted',
+        'second_opinion_budget' => 'No second opinion (budget kept for the month)',
         'openai_unavailable' => 'OpenAI unavailable',
         'invalid_output' => 'Unusable reply',
         'cooldown' => 'Paused after an OpenAI failure',
@@ -73,7 +77,7 @@ final class OpenAiEditor
         $model = EditorSettings::model();
         $this->rec = ['post_id' => $post?->id, 'model' => $model, 'calls' => 0, 'searches' => 0, 'prompt_tokens' => 0,
             'completion_tokens' => 0, 'usd' => 0.0, 'original' => Arr::only($draft, SourceEditor::FIELDS), 'edits' => [],
-            'dropped' => [], 'concerns' => [], 'search_requests' => [], 'sources' => []];
+            'dropped' => [], 'concerns' => [], 'search_requests' => [], 'sources' => [], 'second_opinion' => null];
 
         if (blank(EditorSettings::key())) {
             return $this->finishSkip($draft, 'no_key', 'no OpenAI editor key configured', $save);
@@ -82,10 +86,10 @@ final class OpenAiEditor
             return $this->finishSkip($draft, 'cooldown', 'paused after an OpenAI failure until ' . ($until['until'] ?? '?') . ': ' . ($until['why'] ?? ''), $save);
         }
         $reasons = EditorPriority::reasons($post, $draft, $fc);
-        $this->rec['priority'] = $reasons !== [];
+        $this->rec['priority'] = EditorPriority::isPriority($reasons);
         $this->rec['priority_reasons'] = $reasons;
         $mode = EditorSettings::priorityMode();
-        if (! $reasons && ($mode === 'priority' || ($mode === 'auto' && EditorPriority::budgetShort()))) {
+        if (! $this->rec['priority'] &&($mode === 'priority' || ($mode === 'auto' && EditorPriority::budgetShort()))) {
             return $this->finishSkip($draft, 'not_priority', $mode === 'priority' ? 'priority articles only' : 'budget saved for priority articles this month', $save);
         }
 
@@ -102,14 +106,21 @@ final class OpenAiEditor
             'our_article_written' => now()->setTimezone('America/New_York')->format('l, F j, Y g:i A T'),
         ];
         $researchOk = EditorSettings::researchEnabled() && EditorSettings::maxCalls() >= 2 && EditorSettings::maxSearches() > 0;
+        $cascade = EditorSettings::strategy() === 'cascade';
+        $first = $cascade ? EditorSettings::firstModel() : $model;
+        $this->rec['model'] = $first;
 
         // ── Call 1 ──
-        [$reply, $fail] = $this->call($ai, $post, 'openai_source_editor', $draft, $evidence, $context, false,
+        [$reply, $fail] = $this->call($ai, $post, 'openai_source_editor', $first, $cascade ? 'first_review' : 'review', $draft, $evidence, $context, 'first',
             ['research_available' => $researchOk, 'max_searches' => $researchOk ? EditorSettings::maxSearches() : 0, 'writing_improvements' => EditorSettings::improvements()]);
         if ($reply === null) {
             return $this->finishSkip($draft, $fail[0], $fail[1], $save);
         }
         $this->rec['decision'] = $reply['decision'];
+
+        if ($cascade) {
+            return $this->secondOpinion($ai, $post, $draft, $reply, $evidence, $context, $researchOk, $first, $model, $save);
+        }
 
         if ($reply['decision'] === 'hold') {
             return $this->finish('held', $draft, 'editor_hold', $reply['hold_reason'], $save);
@@ -139,7 +150,7 @@ final class OpenAiEditor
             $this->rec['sources'] = array_merge($this->rec['sources'], array_map(fn ($s) => Arr::only($s, ['name', 'url', 'published_at', 'modified_at', 'added_by_search', 'instructions_removed']), $added));
 
             // ── Call 2 (final) ──
-            [$reply, $fail] = $this->call($ai, $post, 'openai_editor_research', $draft, $evidence, $context, true,
+            [$reply, $fail] = $this->call($ai, $post, 'openai_editor_research', $model, 'research_review', $draft, $evidence, $context, 'follow_up',
                 ['research_available' => false, 'max_searches' => 0, 'writing_improvements' => EditorSettings::improvements(), 'open_questions' => $this->rec['concerns']]);
             if ($reply === null) {
                 // A concern is already on record: never publish past it because the second call failed.
@@ -152,36 +163,131 @@ final class OpenAiEditor
         }
 
         // approved / corrected
+        [$edited, $concerns, $badFacts] = $this->applyReply($draft, $reply, $evidence, $model);
+
+        return $this->conclude($edited, $concerns, $badFacts, $added, $save);
+    }
+
+    /**
+     * Cascade: the cheaper first model (gpt-5.4-mini) has reviewed every article. Its verified corrections stand.
+     * When it is unsure (asks for research, holds, raises a concern, or proposes a correction that fails the
+     * source check) the stronger model (gpt-5.4) settles it in one final call, after any searches the first
+     * model asked for. That call is made only if enough budget stays reserved for the first model to review
+     * every remaining article this month (EditorPriority::monthReserve).
+     */
+    private function secondOpinion(AiClient $ai, ?Post $post, array $draft, array $reply, array $evidence, array $context, bool $researchOk, string $first, string $second, bool $save): array
+    {
+        [$edited, $concerns, $badFacts] = in_array($reply['decision'], ['approved', 'corrected'], true)
+            ? $this->applyReply($draft, $reply, $evidence, $first) : [$draft, $reply['concerns'], false];
+        $concerns = array_values(array_filter($concerns, fn ($c) => trim((string) ($c['claim'] ?? '')) !== ''));
+        $doubt = match (true) {
+            $reply['decision'] === 'hold' => 'the first review would hold it: ' . $reply['hold_reason'],
+            $reply['decision'] === 'needs_research' => 'the first review asked for research',
+            $badFacts => 'a correction from the first review failed the source check',
+            $concerns !== [] => 'the first review raised ' . count($concerns) . ' concern(s)',
+            default => null,
+        };
+        if ($doubt === null) {
+            return $this->conclude($edited, [], false, [], $save);
+        }
+        $this->rec['second_opinion'] = $doubt;
+        $this->rec['concerns'] = $concerns;
+        // Without a second opinion a first-review hold stands, and any other doubt goes back to the local model.
+        $withoutSecond = fn (string $code, string $why) => $reply['decision'] === 'hold'
+            ? $this->finish('held', $draft, 'editor_hold', $reply['hold_reason'] . " (no second opinion: {$why})", $save)
+            : $this->sendBack($edited, $code, $why, $save);
+
+        if (EditorSettings::maxCalls() < 2) {
+            return $withoutSecond('insufficient_evidence', 'one OpenAI call per article: no second opinion');
+        }
+
+        $added = [];
+        if ($reply['decision'] === 'needs_research') {
+            $this->rec['search_requests'] = EditorResearch::clean($reply['search_requests']);
+            if ($researchOk && $this->rec['search_requests']) {
+                $found = $this->research->run($this->rec['search_requests'], $evidence, EditorSettings::maxSearches());
+                $this->rec['searches'] = $found['searches'];
+                $this->rec['search_requests'] = $found['log'];
+                $added = $found['sources'];
+                $this->rec['second_opinion'] .= match ($found['status']) {
+                    'ok' => '', 'unavailable' => ' (SearXNG did not answer)', default => ' (the searches found no readable source)',
+                };
+            } else {
+                $this->rec['second_opinion'] .= $researchOk ? ' (no usable search)' : ' (research switched off)';
+            }
+            $evidence = array_merge($evidence, array_map(fn ($s) => Arr::only($s, ['url', 'name', 'title', 'published_at', 'modified_at', 'added_by_search', 'text']), $added));
+            $this->rec['sources'] = array_merge($this->rec['sources'], array_map(fn ($s) => Arr::only($s, ['name', 'url', 'published_at', 'modified_at', 'added_by_search', 'instructions_removed']), $added));
+        }
+
+        // Keep the first model's month covered: the second opinion only spends what is above that reserve.
+        $worst = EditorBudget::worstCase($second, strlen(SourceEditor::input($edited, $evidence, $context, [])) + 8000, EditorSettings::maxTokens()) ?? INF;
+        if (! EditorPriority::secondOpinionFits($worst)) {
+            $this->rec['second_opinion'] .= ' — skipped: budget kept for first reviews until month end';
+
+            return $withoutSecond('second_opinion_budget', 'second opinion skipped to keep the month covered');
+        }
+
+        // ── Call 2: the second opinion (final) ──
+        $this->rec['model'] = "{$first} → {$second}";
+        $open = $concerns;
+        if ($reply['decision'] === 'hold') {
+            $open[] = ['claim' => '(whole article)', 'problem' => $reply['hold_reason']];
+        }
+        [$final, $fail] = $this->call($ai, $post, 'openai_editor_second', $second, 'second_opinion', $edited, $evidence, $context, 'second',
+            ['research_available' => false, 'max_searches' => 0, 'writing_improvements' => EditorSettings::improvements(),
+                'first_review' => ['decision' => $reply['decision'], 'hold_reason' => $reply['hold_reason']], 'open_questions' => $open]);
+        if ($final === null) {
+            return $withoutSecond($fail[0], $fail[1] . ' (second opinion)');
+        }
+        $this->rec['decision'] = "{$reply['decision']} → {$final['decision']}";
+        if ($final['decision'] === 'hold') {
+            return $this->finish('held', $edited, 'editor_hold', $final['hold_reason'], $save);
+        }
+        [$edited, $concerns, $badFacts] = $this->applyReply($edited, $final, $evidence, $second);
+
+        return $this->conclude($edited, $concerns, $badFacts, $added, $save);
+    }
+
+    /**
+     * Apply one reply's corrections and record them. Returns [draft, its unresolved concerns (including fact
+     * corrections that failed the source check), whether any fact correction failed].
+     */
+    private function applyReply(array $draft, array $reply, array $evidence, string $model): array
+    {
         try {
             $edited = SourceEditor::apply($draft, $reply['edits'], $evidence, $dropped, EditorSettings::improvements());
         } catch (UnexpectedValueException $e) {
             $edited = $draft;
             $dropped = array_fill_keys(array_keys($reply['edits']), $e->getMessage());
         }
-        foreach ($reply['edits'] as $i => $e) {
-            $row = ['type' => $e['type'] ?? 'fact', 'field' => (string) ($e['field'] ?? ''), 'before' => mb_substr((string) ($e['original'] ?? ''), 0, 600),
+        $concerns = array_values(array_filter($reply['concerns'], fn ($c) => trim((string) ($c['claim'] ?? '')) !== ''));
+        $badFacts = false;
+        foreach (array_values($reply['edits']) as $i => $e) {
+            $row = ['type' => ($e['type'] ?? 'fact') === 'style' ? 'style' : 'fact', 'field' => (string) ($e['field'] ?? ''), 'before' => mb_substr((string) ($e['original'] ?? ''), 0, 600),
                 'after' => mb_substr((string) ($e['replacement'] ?? ''), 0, 600), 'reason' => mb_substr((string) ($e['reason'] ?? ''), 0, 300),
-                'quote' => mb_substr((string) ($e['quote'] ?? ''), 0, 400), 'source' => $evidence[$e['source_index'] ?? -1]['url'] ?? null];
+                'quote' => mb_substr((string) ($e['quote'] ?? ''), 0, 400), 'source' => $evidence[$e['source_index'] ?? -1]['url'] ?? null, 'by' => $model];
             if (isset($dropped[$i])) {
                 $this->rec['dropped'][] = $row + ['why' => $dropped[$i]];
+                if ($row['type'] === 'fact') {
+                    $badFacts = true;
+                    $concerns[] = ['claim' => $row['before'], 'problem' => "The editor's correction (\"{$row['after']}\") could not be verified: {$dropped[$i]}. " . $row['reason']];
+                }
             } else {
                 $this->rec['edits'][] = $row;
             }
         }
-        $concerns = array_values(array_filter($reply['concerns'], fn ($c) => trim((string) ($c['claim'] ?? '')) !== ''));
-        foreach ($this->rec['dropped'] as $d) {
-            if ($d['type'] === 'fact') {
-                $concerns[] = ['claim' => $d['before'], 'problem' => "The editor's correction (\"{$d['after']}\") could not be verified: {$d['why']}. " . $d['reason']];
-            }
-        }
+
+        return [$edited, $concerns, $badFacts];
+    }
+
+    private function conclude(array $edited, array $concerns, bool $badFacts, array $added, bool $save): array
+    {
         $this->rec['concerns'] = $concerns;
         $this->rec['corrected'] = Arr::only($edited, SourceEditor::FIELDS);
         $usedSources = array_values(array_filter($added, fn ($s) => collect($this->rec['edits'])->contains('source', $s['url'])));
-
         if ($concerns) {
-            $code = collect($this->rec['dropped'])->contains('type', 'fact') ? 'invalid_corrections' : 'insufficient_evidence';
-
-            return $this->sendBack($edited, $code, count($concerns) . ' factual concern(s) the editor could not settle', $save, $usedSources);
+            return $this->sendBack($edited, $badFacts ? 'invalid_corrections' : 'insufficient_evidence',
+                count($concerns) . ' factual concern(s) the editor could not settle', $save, $usedSources);
         }
         $changed = $this->rec['edits'] !== [];
 
@@ -204,11 +310,11 @@ final class OpenAiEditor
     }
 
     /** @return array{0:?array,1:array{0:string,1:string}} [reply, [reason_code, reason]] */
-    private function call(AiClient $ai, ?Post $post, string $stage, array $draft, array $evidence, array $context, bool $followUp, array $options): array
+    private function call(AiClient $ai, ?Post $post, string $stage, string $model, string $ledgerStage, array $draft, array $evidence, array $context, string $kind, array $options): array
     {
-        $model = EditorSettings::model();
+        $followUp = $kind !== 'first';
         $input = SourceEditor::input($draft, $evidence, $context, $options);
-        $system = SourceEditor::prompt($followUp, EditorSettings::improvements());
+        $system = SourceEditor::prompt($followUp, EditorSettings::improvements(), $kind === 'second');
         $limit = SourceEditor::MAX_INPUT_BYTES + ($followUp ? 14000 : 0);
         if (strlen($input) > $limit) {
             return [null, ['too_large', 'draft and sources exceed the ' . intdiv($limit, 1000) . ' KB limit']];
@@ -218,7 +324,7 @@ final class OpenAiEditor
         if ($worst === null) {
             return [null, ['unpriced_model', "no known price for {$model}, so its cost cannot be limited"]];
         }
-        $reservation = EditorBudget::reserve($worst, $post?->id, $followUp ? 'research_review' : 'review', $model);
+        $reservation = EditorBudget::reserve($worst, $post?->id, $ledgerStage, $model);
         if ($reservation === null) {
             return [null, ['budget_exhausted', sprintf('monthly limit reached ($%.2f of $%.2f committed)', EditorBudget::spent(), EditorBudget::limit())]];
         }
@@ -292,6 +398,7 @@ final class OpenAiEditor
         $this->rec['reason'] = $reason;
         $this->rec['duration_ms'] = (int) round((microtime(true) - $this->started) * 1000);
         $this->rec['usd'] = round($this->rec['usd'], 5);
+        $this->rec['second_opinion'] = $this->rec['second_opinion'] ? mb_substr($this->rec['second_opinion'], 0, 400) : null;
         $this->rec['corrected'] ??= null;
         $review = null;
         if ($save) {
@@ -305,7 +412,7 @@ final class OpenAiEditor
             \App\Support\EditorialLog::write('OpenAI editor ' . ($this->rec['post_id'] ? "#{$this->rec['post_id']}" : 'preview') . ": {$outcome}"
                 . ($code ? " ({$code})" : '') . ($reason ? " — {$reason}" : '') . sprintf(' · %d call(s), %d search(es), $%.4f', $this->rec['calls'], $this->rec['searches'], $this->rec['usd']));
         }
-        $report = Arr::only($this->rec, ['outcome', 'decision', 'reason_code', 'reason', 'model', 'calls', 'searches', 'usd', 'edits', 'dropped', 'concerns', 'search_requests'])
+        $report = Arr::only($this->rec, ['outcome', 'decision', 'reason_code', 'reason', 'model', 'calls', 'searches', 'usd', 'edits', 'dropped', 'concerns', 'search_requests', 'second_opinion'])
             + ['review_id' => $review?->id, 'at' => now()->toIso8601String()];
 
         return ['outcome' => $outcome, 'draft' => $draft, 'reason_code' => $code, 'reason' => $reason,

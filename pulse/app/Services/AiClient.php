@@ -172,7 +172,7 @@ class AiClient
     }
 
     /** Stages that go to OpenAI with the editor's own key, whatever AI server the pipeline uses. */
-    public const EDITOR_STAGES = ['openai_source_editor', 'openai_editor_research'];
+    public const EDITOR_STAGES = ['openai_source_editor', 'openai_editor_research', 'openai_editor_second'];
 
     /** How the last call ended: ok | truncated | unparseable | http_error | no_response | not_sent. */
     public ?string $lastOutcome = null;

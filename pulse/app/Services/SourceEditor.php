@@ -83,11 +83,11 @@ final class SourceEditor
         ], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     }
 
-    public static function prompt(bool $followUp, bool $improvements): string
+    public static function prompt(bool $followUp, bool $improvements, bool $second = false): string
     {
         return self::PROMPT
             . ($improvements ? self::STYLE : "\nMake only fact edits: no style edits in this review.\n")
-            . ($followUp ? self::FOLLOW_UP : self::FIRST);
+            . ($second ? self::SECOND : ($followUp ? self::FOLLOW_UP : self::FIRST));
     }
 
     /**
@@ -257,6 +257,17 @@ Decide:
   and return no edits now: you will get the new passages and review again once.
 - "hold": as above.
 Use concerns only for claims you could not settle.
+
+PROMPT;
+
+    private const SECOND = <<<'PROMPT'
+You are the final reviewer. A first, smaller reviewer has checked this draft: its verified corrections are
+already applied, and it was unsure about the points in options.open_questions (options.first_review gives its
+decision and any hold reason). Settle each point against the sources, including any passages marked
+added_by_search. Do not take the first reviewer's word for anything: its doubts may be wrong, and so may the
+draft. Also correct any other clear error you see. Decide "approved", "corrected" or "hold". Any important
+claim you still cannot confirm goes in concerns (it will be sent back for independent re-verification): never
+approve or keep a claim you could not confirm.
 
 PROMPT;
 

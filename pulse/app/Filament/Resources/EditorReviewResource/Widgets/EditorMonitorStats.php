@@ -36,10 +36,15 @@ class EditorMonitorStats extends StatsOverviewWidget
             ->whereIn('id', EditorReview::query()->where('calls', '>', 0)->select('post_id'))->count();
         $avg = $reviewed ? (float) (clone $rows)->where('calls', '>', 0)->avg('usd') : 0.0;
         $cool = Cache::get(OpenAiEditor::COOLDOWN_KEY);
+        $byModel = EditorLedgerEntry::query()->where('month', EditorBudget::month())->where('status', 'charged')
+            ->selectRaw('model, sum(charged_usd) as usd')->groupBy('model')->pluck('usd', 'model');
+        $seconds = (int) (clone $rows)->whereNotNull('second_opinion')->where('calls', '>', 1)->count();
 
         return [
+            Stat::make('Spend by model', $byModel->isEmpty() ? '—' : $byModel->map(fn ($usd, $m) => sprintf('%s $%.2f', $m ?: '?', $usd))->implode(' · '))
+                ->description("{$seconds} second opinions this month"),
             Stat::make('OpenAI editor', EditorSettings::enabled() ? 'Enabled' : 'Disabled')
-                ->description(EditorSettings::model() . ($cool ? ' · paused until ' . $cool['until'] : '') . ' · key: ' . EditorSettings::keySource())
+                ->description((EditorSettings::strategy() === 'cascade' ? EditorSettings::firstModel() . ' → ' : '') . EditorSettings::model() . ($cool ? ' · paused until ' . $cool['until'] : '') . ' · key: ' . EditorSettings::keySource())
                 ->color(EditorSettings::enabled() ? 'success' : 'gray'),
             Stat::make('SearXNG', app(WebResearcher::class)->searxngStatus())
                 ->description('Research ' . (EditorSettings::researchEnabled() ? 'on' : 'off') . " · {$searches} searches this month"),

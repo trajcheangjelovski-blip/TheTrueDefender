@@ -14,6 +14,25 @@ final class EditorSettings
 {
     public const MODELS = ['gpt-5.4', 'gpt-5.4-mini', 'gpt-5.5'];
 
+    public const STRATEGIES = [
+        'cascade' => 'Every article checked by the first model; the main model gives a second opinion where it is unsure',
+        'single' => 'One model (the main model) for everything',
+    ];
+
+    /** cascade (default): a cheap first review of every article + a second opinion where needed; or single. */
+    public static function strategy(): string
+    {
+        $s = (string) (self::setting('openai_editor_strategy') ?: config('services.openai.editor_strategy', 'cascade'));
+
+        return array_key_exists($s, self::STRATEGIES) ? $s : 'cascade';
+    }
+
+    /** The cascade's first-review model (default gpt-5.4-mini). */
+    public static function firstModel(): string
+    {
+        return (string) (self::setting('openai_editor_first_model') ?: config('services.openai.editor_first_model', 'gpt-5.4-mini'));
+    }
+
     public const PRIORITY_MODES = [
         'auto' => 'Automatic: every article while the budget lasts, priority articles only when it runs short',
         'all' => 'Every article (until the monthly limit)',

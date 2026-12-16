@@ -72,6 +72,10 @@ class EditorReviewResource extends Resource
                     ->formatStateUsing(fn (?string $state) => str_replace('_', ' ', (string) $state)),
                 Tables\Columns\TextColumn::make('reason_code')->label('Reason')
                     ->formatStateUsing(fn (?string $state) => OpenAiEditor::REASONS[$state] ?? $state)->wrap(),
+                Tables\Columns\TextColumn::make('model')->toggleable(),
+                Tables\Columns\IconColumn::make('second_opinion')->label('2nd opinion')
+                    ->state(fn (EditorReview $r) => filled($r->second_opinion))->boolean()
+                    ->tooltip(fn (EditorReview $r) => $r->second_opinion),
                 Tables\Columns\TextColumn::make('calls')->numeric(),
                 Tables\Columns\TextColumn::make('searches')->numeric(),
                 Tables\Columns\TextColumn::make('usd')->label('Cost')->formatStateUsing(fn ($state) => '$' . number_format((float) $state, 4))->sortable(),
@@ -97,6 +101,7 @@ class EditorReviewResource extends Resource
                 Infolists\Components\TextEntry::make('decision')->label('OpenAI decision')->placeholder('—'),
                 Infolists\Components\TextEntry::make('reason_code')->label('Reason')->formatStateUsing(fn (?string $state) => OpenAiEditor::REASONS[$state] ?? $state),
                 Infolists\Components\TextEntry::make('reason')->label('Details')->placeholder('—')->columnSpanFull(),
+                Infolists\Components\TextEntry::make('second_opinion')->label('Second opinion')->placeholder('Not needed: the first check was sure')->columnSpanFull(),
                 Infolists\Components\TextEntry::make('model'),
                 Infolists\Components\TextEntry::make('calls')->label('OpenAI calls'),
                 Infolists\Components\TextEntry::make('searches')->label('SearXNG searches'),
@@ -127,7 +132,7 @@ class EditorReviewResource extends Resource
             ]),
             Infolists\Components\Section::make('Corrections, reasons and evidence')->schema([
                 Infolists\Components\TextEntry::make('edits')->label('Applied')->html()
-                    ->state(fn (EditorReview $r) => $list($r->edits, fn ($e) => '<strong>' . e($e['type'] ?? 'fact') . ' · ' . e($e['field'] ?? '') . '</strong>: “' . e($e['before'] ?? '') . '” → “' . e($e['after'] ?? '') . '”'
+                    ->state(fn (EditorReview $r) => $list($r->edits, fn ($e) => '<strong>' . e($e['type'] ?? 'fact') . ' · ' . e($e['field'] ?? '') . '</strong>' . (filled($e['by'] ?? null) ? ' <span style="color:#6b7280">(' . e($e['by']) . ')</span>' : '') . ': “' . e($e['before'] ?? '') . '” → “' . e($e['after'] ?? '') . '”'
                         . '<br><span style="color:#6b7280">Reason: ' . e($e['reason'] ?? '—') . '</span>'
                         . (filled($e['quote'] ?? null) ? '<br><span style="color:#6b7280">Evidence: “' . e($e['quote']) . '”' . (filled($e['source'] ?? null) ? ' — ' . e($e['source']) : '') . '</span>' : ''))),
                 Infolists\Components\TextEntry::make('dropped')->label('Rejected corrections')->html()
