@@ -109,7 +109,9 @@ class AiClient
                     // GPT-5.x reasoning models: research / fact-check send an effort level
                     // (verified against Chat Completions 2026-10-19); the writer sends none.
                     ...($reasoningEffort ? ['reasoning_effort' => $reasoningEffort] : []),
-                    ...($editor ? ['max_completion_tokens' => 2200, 'store' => false] : ($this->maxCompletionTokens === null ? [] : ['max_completion_tokens' => $this->maxCompletionTokens])),
+                    ...($editor ? ['max_completion_tokens' => self::editorMaxTokens(), 'store' => false] : ($this->maxCompletionTokens === null ? [] : ['max_completion_tokens' => $this->maxCompletionTokens])),
+                    // Flex: half price, slower, sometimes refused (a refused request is not billed).
+                    ...($editor && config('services.openai.editor_flex') ? ['service_tier' => 'flex'] : []),
                     'messages' => [
                         ['role' => 'system', 'content' => $system],
                         ['role' => 'user', 'content' => $user],
@@ -129,7 +131,8 @@ class AiClient
                     ],
                 ])->throw();
 
-            $this->record($stage, (array) $response->json('usage', []), (string) ($response->json('model') ?: $model));
+            $this->record($stage, (array) $response->json('usage', []), (string) ($response->json('model') ?: $model),
+                $response->json('service_tier') === 'flex' ? 0.5 : 1.0);
             if (data_get($response->json(), 'choices.0.finish_reason') === 'length') {
                 $this->lastError = "{$model}: output was cut off (length)";
 
@@ -185,13 +188,20 @@ class AiClient
         $this->usage = ['calls' => 0, 'prompt_tokens' => 0, 'completion_tokens' => 0, 'by_stage' => [], 'by_model' => [], 'usd' => 0.0, 'unpriced_tokens' => 0];
     }
 
-    private function record(string $stage, array $u, string $model): void
+    /** The editor's output cap (reasoning tokens count toward it). */
+    public static function editorMaxTokens(): int
+    {
+        return max(500, (int) config('services.openai.editor_max_tokens', 3000));
+    }
+
+    /** $factor: 0.5 for a request served at the Flex tier (half the standard price). */
+    private function record(string $stage, array $u, string $model, float $factor = 1.0): void
     {
         $p = (int) ($u['prompt_tokens'] ?? 0);
         $c = (int) ($u['completion_tokens'] ?? 0);           // includes reasoning tokens
         $cached = min($p, (int) data_get($u, 'prompt_tokens_details.cached_tokens', 0));
         $price = \App\Support\AiModels::price($model);
-        $usd = $price ? (($p - $cached) * $price[0] + $cached * $price[1] + $c * $price[2]) / 1_000_000 : 0.0;
+        $usd = $price ? $factor * (($p - $cached) * $price[0] + $cached * $price[1] + $c * $price[2]) / 1_000_000 : 0.0;
         if (! $price) {
             $this->usage['unpriced_tokens'] += $p + $c;
         }

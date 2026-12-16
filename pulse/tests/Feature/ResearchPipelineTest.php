@@ -119,6 +119,7 @@ class ResearchPipelineTest extends TestCase
                     'status' => 'ready', 'reporting_gaps' => []],
                 'fact_check' => $responses['fact_check'] ?? ['claims_checked' => 8, 'issues' => [], 'source_conflicts' => [], 'unverified' => [],
                     'source_support' => [['source' => 1, 'claims' => ['shooting confirmed']]], 'sensitive' => true, 'summary' => 'Verified.'],
+                'openai_source_editor' => $responses['openai_source_editor'] ?? ['hold_reason' => '', 'edits' => []],
                 default => [],
             };
 
@@ -448,5 +449,47 @@ class ResearchPipelineTest extends TestCase
         $this->assertEqualsWithDelta(0.00165, $u['by_model']['gpt-5.4-mini']['usd'], 0.00001);
         $this->assertEqualsWithDelta(0.01265, $u['estimated_usd'], 0.0001);
         $this->assertArrayHasKey('brave_requests', $u);
+        $this->assertArrayNotHasKey('openai_source_editor', $this->sent);   // the editor is off by default
+    }
+
+    // ── Optional OpenAI editor ──────────────────────────────────────────────
+
+    private function throughEditor(mixed $editorReply): Post
+    {
+        config(['services.openai.editor_enabled' => true, 'services.openai.editor_key' => 'editor-test']);
+        $url = 'https://www.foxnews.com/us/a';
+        $other = 'https://www.apnews.com/a';
+        $this->pages([$url => $this->text('shooting'), $other => $this->text('shooting')]);
+        $this->ai($this->researchPackage(), ['openai_source_editor' => $editorReply]);
+        $post = $this->story([$url, $other]);
+        app(EditorialPipeline::class)->processDraft($post, 2);
+
+        return $post->refresh();
+    }
+
+    public function test_when_openai_is_down_the_local_draft_carries_on_unchanged(): void
+    {
+        $post = $this->throughEditor(500);
+        $this->assertArrayHasKey('openai_source_editor', $this->sent);
+        $this->assertSame('ready', $post->review_status);
+        $this->assertSame('skipped', $post->research_package['openai_editor']['status']);
+        $this->assertSame($this->article(), $post->body);
+    }
+
+    public function test_an_openai_correction_backed_by_a_source_is_applied_and_checked_again(): void
+    {
+        $post = $this->throughEditor(['hold_reason' => '', 'edits' => [['field' => 'body', 'original' => 'Police confirmed point 1 about',
+            'replacement' => 'Officials said detail 1 of', 'source_index' => 0, 'quote' => 'detail 1 of the shooting']]]);
+        $this->assertSame('corrected', $post->research_package['openai_editor']['status'], json_encode($post->research_package['openai_editor']));
+        $this->assertStringContainsString('<p>Officials said detail 1 of the shooting near Farragut Square', $post->body);
+        $this->assertSame('ready', $post->review_status);
+    }
+
+    public function test_an_openai_hold_sends_the_article_to_manual_review(): void
+    {
+        $post = $this->throughEditor(['hold_reason' => 'The sources disagree on where it happened.', 'edits' => []]);
+        $this->assertSame('manual_review', $post->review_status);
+        $this->assertStringContainsString('OpenAI editor: The sources disagree', $post->research_package['hold_reason']);
+        $this->assertSame('held', $post->research_package['openai_editor']['status']);
     }
 }

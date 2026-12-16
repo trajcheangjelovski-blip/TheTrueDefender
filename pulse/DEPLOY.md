@@ -149,27 +149,35 @@ key in the deployment environment (`pulse/.env` for Compose). This key goes to O
 
 ```dotenv
 PULSE_OPENAI_EDITOR_ENABLED=false
-PULSE_OPENAI_EDITOR_MODEL=gpt-5.4-mini
 PULSE_OPENAI_EDITOR_KEY=
+PULSE_OPENAI_EDITOR_MODEL=gpt-5.4          # admin setting openai_editor_model wins
+PULSE_OPENAI_EDITOR_MONTHLY_USD=9          # hard monthly limit; admin setting openai_editor_monthly_usd wins
+PULSE_OPENAI_EDITOR_FLEX=false             # half-price Flex tier, only if the model supports it
+PULSE_OPENAI_EDITOR_REASONING=low
+PULSE_OPENAI_EDITOR_MAX_TOKENS=3000
 ```
 
-After deploying the code and loading the new environment into the containers, run
-`php artisan posts:preview-editor ARTICLE_ID` inside the application container. It reads the
-article and its recorded sources, prints changed fields and token usage, and does not save.
-The preview makes a paid request even with automatic editing off. On an older article it uses
-source pages as available today; it is not a reconstruction of what was known at publication.
+What it does: after the local model has written and checked a draft, one gpt-5.4 request
+compares every fact with the source passages and rewrites only what is wrong (the phrase,
+sentence or paragraph). Every rewritten passage must quote a source word for word; a correction
+without proof, or one that would touch a link or other markup, is dropped and the rest apply.
+The corrected draft is fact-checked again locally before the usual publication workflow.
 
-Set `PULSE_OPENAI_EDITOR_ENABLED=true` and recreate the services that run the app, scheduler
-and queues to enable editing for newly synthesized news. Refresh cached Laravel configuration
-if enabled. Regular and breaking synthesis share this path. Only locally approved drafts enter
-the editor. It receives the selected source passages and draft text. Proposed corrections
-must match the draft and quote a supplied passage. Deletions need no citation. Changes run
-through the independent fact-check before the usual publication and image workflow.
-Missing credentials, unavailable service, conflicting evidence, and unusable edits leave a
-manual-review hold. The stored research package records the reason. Existing ready drafts and
-published articles are not automatically backfilled. Manual publication is separate.
+The local model always carries on: no key, the monthly limit, an outage, a cut-off or unusable
+reply, or overlapping corrections skip the editor and the draft goes on unchanged. Only the
+editor's own finding that the central event is unsupported or that the sources disagree about
+it holds the article for manual review. The outcome, the corrections and the cost are stored in
+the research package under `openai_editor`.
 
-Each eligible synthesis attempt makes at most one editor request, with a 48 KB draft-and-source
-payload limit and a 2,200-token completion cap. Reprocessing an article is a new attempt.
-The article's AI usage records the editor separately under `by_stage.openai_source_editor`.
-To turn off paid editing, set the flag to false and reload the same services.
+Spending: each call's billed tokens are priced at the model's own rate (`AiModels::PRICES`, Flex
+at half) and added to this month's total in the settings table (`openai_editor_usd_YYYY-MM`).
+A call goes ahead only if its worst case (48 KB input limit, full output cap) still fits the
+monthly limit, so the month's spend stays under the limit plus at most one call.
+
+After deploying the code, loading the environment and refreshing cached configuration
+(`php artisan config:cache`), run `php artisan posts:preview-editor ARTICLE_ID` inside the
+application container. It prints the corrections it would make and the cost, and saves nothing.
+The preview is a paid request and counts toward the monthly limit. On an older article it uses
+source pages as available today. Then set `PULSE_OPENAI_EDITOR_ENABLED=true`, refresh cached
+configuration and reload the app and queue workers. Existing articles are not backfilled.
+To turn off paid editing, set the flag to false and do the same.

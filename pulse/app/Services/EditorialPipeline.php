@@ -143,13 +143,22 @@ class EditorialPipeline
         // ── INDEPENDENT FACT-CHECK (gpt-5.4) against the sources and the package ──
         [$draft, $fc] = $this->checkAndFix($ai, $draft, $sources, null, $post, $package);
 
+        // ── OPENAI EDITOR (optional, gpt-5.4): rewrites only what the sources prove wrong ──
+        // If it can't run (no key, monthly limit, outage, unusable reply) the local draft goes on unchanged.
         if (config('services.openai.editor_enabled') && $fc['verdict'] === 'ready') {
+            $editor = app(SourceEditor::class);
+            $before = $draft;
             try {
-                $before = $draft;
-                $draft = app(SourceEditor::class)->edit($ai, $draft, $sources);
+                $draft = $editor->edit($ai, $draft, $sources);
+            } catch (EditorSkipped $e) {
+                $draft = $before;
+                \App\Support\EditorialLog::write("Editorial pipeline #{$post->id}: OpenAI editor skipped — {$e->getMessage()}");
             } catch (\UnexpectedValueException $e) {
+                $post->forceFill(['research_package' => ['openai_editor' => $editor->report] + (array) $post->research_package]);
+
                 return $this->holdForResearch($post, $ai, $braveBefore, 'OpenAI editor: ' . $e->getMessage(), 'manual_review');
             }
+            $post->forceFill(['research_package' => ['openai_editor' => $editor->report] + (array) $post->research_package]);
             if ($draft !== $before) {
                 $fc = $this->checker->check($ai, $draft['headline'], $draft['body'], $sources, null, false, $package,
                     (string) ($draft['excerpt'] ?? ''), (string) ($draft['social_text'] ?? ''));
