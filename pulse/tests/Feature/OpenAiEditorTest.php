@@ -385,6 +385,14 @@ class OpenAiEditorTest extends TestCase
         $this->assertSame(['https://www.reuters.com/a'], array_column($found['sources'], 'url'));
     }
 
+    public function test_14c_a_page_without_paragraph_breaks_is_split_into_sentences(): void
+    {
+        $text = str_repeat('The farm bill debate went on in the chamber. ', 40) . 'He said: “The vote passed 51-49.” Senators then left.';
+        $out = EditorResearch::passages($text, 'farm bill vote 51-49');
+        $this->assertStringContainsString('51-49', $out);
+        $this->assertLessThanOrEqual(2600, mb_strlen($out));
+    }
+
     public function test_14b_snippets_alone_are_never_evidence(): void
     {
         $this->searx = [['url' => 'https://www.reuters.com/a', 'title' => 'Senate passes farm bill 51-49']];

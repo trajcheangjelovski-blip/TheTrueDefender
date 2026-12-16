@@ -126,7 +126,7 @@ final class EditorResearch
     {
         $paras = array_values(array_filter(array_map('trim', preg_split('/\n{2,}|\r\n\r\n/', $text) ?: []), fn ($p) => mb_strlen($p) >= 40));
         if (count($paras) <= 1) {
-            $paras = array_values(array_filter(array_map('trim', preg_split('/(?<=[.!?]["”]?)\s+(?=[A-Z“"])/u', $text) ?: [])));
+            $paras = array_values(array_filter(array_map('trim', preg_split('/(?:(?<=[.!?])|(?<=[.!?]["”]))\s+(?=[A-Z“"])/u', $text) ?: [])));
         }
         preg_match_all('/\p{L}{4,}|\d[\d,.%]*/u', mb_strtolower($about), $m);
         $terms = array_unique($m[0]);
