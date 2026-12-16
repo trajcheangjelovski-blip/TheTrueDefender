@@ -89,6 +89,9 @@ services:
     restart: unless-stopped
     env_file: .env
     command: php artisan schedule:work
+    # Reaps finished background jobs; without it they piled up to the 17,064-process limit and every
+    # scheduled command failed (16 Dec 2026, ingest stopped from 05:35 UTC).
+    init: true
     volumes:
       - .:/var/www/html
     depends_on:
