@@ -74,7 +74,8 @@ final class SourceEditor
         $ny = now()->setTimezone('America/New_York');
 
         return json_encode([
-            'now' => ['utc' => now()->utc()->toIso8601String(), 'new_york' => $ny->format('l, F j, Y g:i A T'), 'editorial_timezone' => 'America/New_York'],
+            'now' => ['utc' => now()->utc()->toIso8601String(), 'new_york' => $ny->format('l, F j, Y g:i A T'), 'editorial_timezone' => 'America/New_York',
+                'calendar' => array_map(fn ($d) => $ny->copy()->startOfDay()->addDays($d)->format('l, M. j, Y') . ($d === 0 ? ' (today)' : ''), range(-7, 10))],
             'article' => $context,
             'options' => $options,
             'draft' => Arr::only($draft, self::FIELDS),
@@ -206,6 +207,40 @@ final class SourceEditor
         return null;
     }
 
+    /**
+     * Draft sentences that repeat a source's wording: a run of $run or more consecutive words (quotations aside),
+     * most-copied first, at most $max. Code finds them; the editor rewrites them in our own words.
+     *
+     * @return array<int,string>
+     */
+    public static function copiedSentences(string $body, array $evidence, int $max = 6, int $run = 8): array
+    {
+        $words = fn (string $s) => array_values(array_filter(explode(' ', preg_replace('/[^\p{L}\p{N}\s]+/u', ' ', mb_strtolower(self::flat($s))))));
+        $source = [];
+        foreach ($evidence as $s) {
+            $w = $words((string) ($s['text'] ?? ''));
+            for ($i = 0; $i + $run <= count($w); $i++) {
+                $source[implode(' ', array_slice($w, $i, $run))] = true;
+            }
+        }
+        $text = html_entity_decode(strip_tags(preg_replace('~</(p|h2|h3|li)>~i', "$0\n", $body)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $found = [];
+        foreach (preg_split('/(?:(?<=[.!?])|(?<=[.!?]["”]))\s+(?=[A-Z“"])|\n+/u', $text) ?: [] as $sentence) {
+            $sentence = trim($sentence);
+            $w = $words(preg_replace('/[“"][^”"]*[”"]/u', ' ', $sentence));   // quoted words are a speaker's, not copying
+            $hits = 0;
+            for ($i = 0; $i + $run <= count($w); $i++) {
+                $hits += isset($source[implode(' ', array_slice($w, $i, $run))]) ? 1 : 0;
+            }
+            if ($hits > 0) {
+                $found[$sentence] = $hits;
+            }
+        }
+        arsort($found);
+
+        return array_slice(array_keys($found), 0, $max);
+    }
+
     private static function flat(string $s): string
     {
         $s = str_replace(['“', '”', '‘', '’', '—', '–', "\u{00A0}"], ['"', '"', "'", "'", '-', '-', ' '], html_entity_decode($s, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
@@ -226,6 +261,13 @@ court terms (temporary order vs final ruling, charged vs convicted, suspect vs d
 currencies, percentages; wrong names, places, ages; quotations not in the sources or altered; unsupported
 allegations; a headline that claims more than the body; missing context that changes the meaning; sources that
 disagree; background the sources do not support; facts superseded by a newer development in the sources.
+Forecasts, projections and possibilities keep the source's certainty: where a source says a storm "could" hit or
+something is "expected", the headline, excerpt, body and meta text may not say it "will" happen; fix each such
+place (type fact, quoting the hedged source passage).
+Days: where the draft names a day only by weekday ("Sunday") or as today/tomorrow/this weekend, add its date from
+now.calendar, for example "Sunday, Dec. 20" (type fact, quoting the source passage that names the day).
+Credit: where a source says its information comes from another outlet, agency or forecaster ("according to the FOX
+Forecast Center"), our text credits that originator, not only the outlet that republished it.
 Never name a minor accused or charged with a crime. Never invent a source, quotation, date or URL.
 Corrections: return exact replacements. Each "original" is copied literally from one field, appears exactly once
 there and overlaps no other edit; in the body it never includes HTML tags or spans a link (fix the text on each
@@ -244,6 +286,8 @@ You may also make type "style" edits where they clearly improve the article: an 
 sensational) headline; a stronger opening; grammar and natural American English; clarity; repetition; robotic
 or filler phrasing; weak transitions; generic background; the search title, meta description and social text.
 A style edit adds no new fact, number, name or quotation (checked in code). Keep them few and targeted.
+options.copied_wording lists draft sentences that repeat a source's wording: rewrite each in our own words and
+sentence structure (style edits: same facts, names and figures; quotations stay exact).
 
 PROMPT;
 

@@ -679,6 +679,46 @@ class OpenAiEditorTest extends TestCase
         $this->assertSame($this->sources()[0]['text'], $short[0]['text']);           // a short source is sent whole
     }
 
+    public function test_copied_source_wording_is_found_and_sent_for_rewriting(): void
+    {
+        $source = [['text' => 'Initially, the system will bring rain to lower elevations and snow to the mountains. This could complicate travel through mountain passes across the Cascades. The mayor said "we will open every warming center in the city tonight" at a briefing.']];
+        $body = '<p>Initially, the system will bring rain to lower elevations and snow to the mountains, complicating travel.</p>'
+            . '<p>Forecasters expect the Cascades to be hit hardest early in the week.</p>'
+            . '<p>The mayor promised: “we will open every warming center in the city tonight.”</p>';
+        $this->assertSame(['Initially, the system will bring rain to lower elevations and snow to the mountains, complicating travel.'],
+            SourceEditor::copiedSentences($body, $source));
+
+        $this->replies = [self::reply('approved')];
+        $this->review();
+        $this->assertArrayHasKey('copied_wording', json_decode($this->calls[0]['messages'][1]['content'], true)['options']);
+    }
+
+    public function test_the_editor_gets_a_calendar_and_the_forecast_date_and_credit_rules(): void
+    {
+        $this->travelTo(\Carbon\Carbon::parse('2026-12-16 15:00:00', 'UTC'));   // Wednesday in New York
+        $in = json_decode(SourceEditor::input($this->draft(), $this->sources(), [], []), true);
+        $this->assertContains('Sunday, Dec. 20, 2026', $in['now']['calendar']);
+        $this->assertContains('Wednesday, Dec. 16, 2026 (today)', $in['now']['calendar']);
+        $prompt = SourceEditor::prompt(false, true);
+        foreach (['"could" hit', 'now.calendar', 'credits that originator', 'options.copied_wording'] as $rule) {
+            $this->assertStringContainsString($rule, $prompt);
+        }
+    }
+
+    public function test_the_original_report_replaces_a_republished_copy(): void
+    {
+        $text = str_repeat('A powerful storm could impact much of the country during Christmas week, bringing heavy rain, snow and travel disruptions. ', 8);
+        $post = ['title' => 'Potentially powerful Christmas week storm threatens millions - New York Post', 'text' => $text, 'published_at' => '2026-12-16T09:59:52+00:00'];
+        $fox = ['title' => 'Potentially powerful Christmas week storm threatens millions', 'text' => $text, 'published_at' => '2026-12-16T01:56:00+00:00'];
+        $this->assertTrue(\App\Services\EditorialPipeline::isOriginalOf($fox, $post));
+        $this->assertFalse(\App\Services\EditorialPipeline::isOriginalOf($post, $fox));                              // the later copy is not
+        $this->assertFalse(\App\Services\EditorialPipeline::isOriginalOf(['title' => 'Other story', 'text' => 'x'] + $fox, $post));
+
+        $q = implode(' | ', \App\Services\WebResearcher::officialQueries('According to the FOX Forecast Center, a winter storm could bring a blizzard'));
+        $this->assertStringContainsString('site:foxweather.com', $q);
+        $this->assertStringContainsString('site:weather.gov', $q);
+    }
+
     public function test_cascade_first_check_uses_its_own_reasoning_setting(): void
     {
         $this->cascade();

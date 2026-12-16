@@ -258,6 +258,9 @@ class WebResearcher
             '/Angus Reid/i' => 'Angus Reid Institute poll release site:angusreid.org',
             '/\bLeger\b/i' => 'Leger poll release site:leger360.com',
             '/\bcourt\b.{0,60}\b(ruling|decision|appeal)\b|\bjudge\b/i' => 'court ruling decision site:canlii.org OR site:albertacourts.ca',
+            // Weather (16 Dec 2026, Christmas-week storm): the forecaster's own report, not a republished copy of it.
+            '/FOX (?:Forecast Center|Weather)/i' => 'FOX Weather forecast site:foxweather.com',
+            '/\b(?:winter storm|snowstorm|blizzard|snowfall|heavy rain|hurricane|tropical storm|tornado|heat wave|weather forecast|forecast center|National Weather Service)\b/i' => 'National Weather Service forecast site:weather.gov',
         ];
         $out = [];
         foreach ($rules as $re => $query) {

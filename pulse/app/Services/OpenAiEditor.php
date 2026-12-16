@@ -98,6 +98,7 @@ final class OpenAiEditor
         if (! $evidence) {
             return $this->finishSkip($draft, 'no_evidence', 'no readable source passages', $save);
         }
+        $copied = EditorSettings::improvements() ? SourceEditor::copiedSentences((string) ($draft['body'] ?? ''), $evidence) : [];
         $evidence = self::compact($evidence, $draft);
         $this->rec['sources'] = array_map(fn ($s) => Arr::only($s, ['name', 'url', 'published_at', 'modified_at']), $evidence);
         $context = [
@@ -113,7 +114,7 @@ final class OpenAiEditor
 
         // ── Call 1 ──
         [$reply, $fail] = $this->call($ai, $post, 'openai_source_editor', $first, $cascade ? 'first_review' : 'review', $draft, $evidence, $context, 'first',
-            ['research_available' => $researchOk, 'max_searches' => $researchOk ? EditorSettings::maxSearches() : 0, 'writing_improvements' => EditorSettings::improvements()]);
+            ['research_available' => $researchOk, 'max_searches' => $researchOk ? EditorSettings::maxSearches() : 0, 'writing_improvements' => EditorSettings::improvements(), 'copied_wording' => $copied]);
         if ($reply === null) {
             return $this->finishSkip($draft, $fail[0], $fail[1], $save);
         }

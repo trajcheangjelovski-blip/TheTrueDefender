@@ -1021,6 +1021,21 @@ EDITOR NOTE: " . $opts['note'] : ''),
         return array_slice($out, 0, 5);
     }
 
+    /** Is $candidate the same report as $source, published earlier (the original that $source republished)? */
+    public static function isOriginalOf(array $candidate, array $source): bool
+    {
+        $a = $candidate['published_at'] ?? null;
+        $b = $source['published_at'] ?? null;
+        if (! $a || ! $b || ! WebResearcher::isCopyOf((string) ($candidate['title'] ?? ''), (string) ($candidate['text'] ?? ''), [$source])) {
+            return false;
+        }
+        try {
+            return \Illuminate\Support\Carbon::parse($a)->lt(\Illuminate\Support\Carbon::parse($b));
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
     public function gatherSources(Post $post, int $max): array
     {
         $out = [];
@@ -1062,6 +1077,13 @@ EDITOR NOTE: " . $opts['note'] : ''),
                     break;
                 }
                 $host = Str::lower(preg_replace('/^www\./', '', (string) parse_url($r['url'], PHP_URL_HOST)));
+                if (! isset($seen[$host]) && $out && self::isOriginalOf($r, $out[0])) {
+                    // The report our feed item republished (16 Dec: New York Post copying FOX Weather): credit the original.
+                    $seen[$host] = true;
+                    $out[0] = $r;
+
+                    continue;
+                }
                 if (! isset($seen[$host]) && ! WebResearcher::isCopyOf((string) ($r['title'] ?? ''), (string) $r['text'], $out)) {
                     $seen[$host] = true;
                     $out[] = $r;
