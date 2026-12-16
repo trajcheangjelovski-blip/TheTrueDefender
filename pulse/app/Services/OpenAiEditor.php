@@ -98,6 +98,7 @@ final class OpenAiEditor
         if (! $evidence) {
             return $this->finishSkip($draft, 'no_evidence', 'no readable source passages', $save);
         }
+        $evidence = self::compact($evidence, $draft);
         $this->rec['sources'] = array_map(fn ($s) => Arr::only($s, ['name', 'url', 'published_at', 'modified_at']), $evidence);
         $context = [
             'section' => $post?->category?->name,
@@ -294,6 +295,22 @@ final class OpenAiEditor
         return $this->finish($changed ? 'corrected' : 'approved', $edited, $changed ? 'corrected' : 'approved', null, $save, $usedSources);
     }
 
+    /** All source text sent per article (characters); input is most of a call's tokens. */
+    public const EVIDENCE_CHARS = 10000;
+
+    /**
+     * Only the source paragraphs that bear on the draft: each source's opening (date line) plus its paragraphs
+     * sharing the most names, words and figures with the draft, within EVIDENCE_CHARS. A short source is sent
+     * whole. Corrections are checked against exactly this text.
+     */
+    public static function compact(array $evidence, array $draft): array
+    {
+        $about = ($draft['headline'] ?? '') . ' ' . strip_tags((string) ($draft['body'] ?? ''));
+        $each = max(1500, min(4000, intdiv(self::EVIDENCE_CHARS, max(1, count($evidence)))));
+
+        return array_map(fn ($s) => ['text' => EditorResearch::passages((string) $s['text'], $about, $each)] + $s, $evidence);
+    }
+
     /** Turn unresolved concerns into fact-check findings, so the existing rewrite loop re-researches them with Ollama. */
     public static function concernsAsFactCheck(array $fc, array $concerns): array
     {
@@ -329,7 +346,8 @@ final class OpenAiEditor
             return [null, ['budget_exhausted', sprintf('monthly limit reached ($%.2f of $%.2f committed)', EditorBudget::spent(), EditorBudget::limit())]];
         }
 
-        $raw = $ai->json($stage, $system, $input, $schema, $model, EditorSettings::flex() ? 300 : 150, EditorSettings::reasoning());
+        $effort = $kind === 'first' && EditorSettings::strategy() === 'cascade' ? EditorSettings::firstReasoning() : EditorSettings::reasoning();
+        $raw = $ai->json($stage, $system, $input, $schema, $model, EditorSettings::flex() ? 300 : 150, $effort);
         if ($ai->lastOutcome === 'not_sent') {
             // Refused before sending (the pipeline's own per-article call/size/cost limits): nothing to pay, no pause.
             EditorBudget::release($reservation, 'not sent: ' . $ai->lastError());

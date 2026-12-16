@@ -69,6 +69,7 @@ class ManageOpenAiEditor extends Page implements HasForms
             'openai_editor_improvements' => EditorSettings::improvements(),
             'openai_editor_detailed_log' => EditorSettings::detailedLog(),
             'openai_editor_reasoning' => EditorSettings::reasoning() ?? 'low',
+            'openai_editor_first_reasoning' => EditorSettings::firstReasoning(),
             'openai_editor_flex' => EditorSettings::flex(),
             'openai_editor_cooldown_minutes' => EditorSettings::cooldownMinutes(),
         ]);
@@ -103,8 +104,12 @@ class ManageOpenAiEditor extends Page implements HasForms
                     Select::make('openai_editor_model')->label(fn (callable $get) => $get('openai_editor_strategy') === 'cascade' ? 'Second opinion (where the first check is unsure)' : 'Model')->native(false)
                         ->options($this->modelOptions())
                         ->helperText('gpt-5.4 recommended. Models are never changed automatically.'),
-                    Select::make('openai_editor_reasoning')->label('Reasoning effort')->native(false)
-                        ->options(['low' => 'low (recommended, cheapest)', 'medium' => 'medium', 'high' => 'high']),
+                    Select::make('openai_editor_first_reasoning')->label('First check: thinking before answering')->native(false)
+                        ->options(['none' => 'none (cheapest: about half the cost of a first check)', 'low' => 'low (recommended)', 'medium' => 'medium'])
+                        ->visible(fn (callable $get) => $get('openai_editor_strategy') === 'cascade')
+                        ->helperText('Thinking is billed as output. "none" is cheapest but catches fewer subtle errors; the second opinion still reviews whatever the first check is unsure about.'),
+                    Select::make('openai_editor_reasoning')->label(fn (callable $get) => $get('openai_editor_strategy') === 'cascade' ? 'Second opinion: thinking before answering' : 'Reasoning effort')->native(false)
+                        ->options(['none' => 'none (cheapest)', 'low' => 'low (recommended)', 'medium' => 'medium', 'high' => 'high']),
                 ])->columns(2),
 
             Section::make('Budget')

@@ -106,7 +106,15 @@ final class EditorSettings
     {
         $v = strtolower((string) (self::setting('openai_editor_reasoning') ?: config('services.openai.editor_reasoning', 'low')));
 
-        return in_array($v, ['low', 'medium', 'high'], true) ? $v : null;
+        return in_array($v, ['none', 'low', 'medium', 'high'], true) ? $v : null;
+    }
+
+    /** Reasoning for the cascade's first check: none (cheapest), low (default) or medium. */
+    public static function firstReasoning(): string
+    {
+        $v = strtolower((string) (self::setting('openai_editor_first_reasoning') ?: 'low'));
+
+        return in_array($v, ['none', 'low', 'medium'], true) ? $v : 'low';
     }
 
     public static function maxTokens(): int
@@ -143,9 +151,9 @@ final class EditorSettings
 
     public static function priorityMode(): string
     {
-        $m = (string) self::setting('openai_editor_priority_mode', 'auto');
+        $m = (string) self::setting('openai_editor_priority_mode', 'all');
 
-        return array_key_exists($m, self::PRIORITY_MODES) ? $m : 'auto';
+        return array_key_exists($m, self::PRIORITY_MODES) ? $m : 'all';
     }
 
     /** What happens when OpenAI cannot review an article before it raised any concern: 'local' (default) or 'hold'. */

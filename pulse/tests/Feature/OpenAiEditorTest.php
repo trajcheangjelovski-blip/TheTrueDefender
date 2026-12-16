@@ -665,6 +665,30 @@ class OpenAiEditorTest extends TestCase
         $this->assertNull(EditorReview::sole()->second_opinion);
     }
 
+    public function test_only_relevant_source_paragraphs_are_sent_and_corrections_check_against_them(): void
+    {
+        $long = "WASHINGTON — The Senate passed the farm bill 51-49 on Tuesday.\n\n"
+            . str_repeat("Weather in the region stayed mild and sunny for most of the week, forecasters noted again.\n\n", 60)
+            . "Senators said the farm bill vote came after a long debate.";
+        $out = OpenAiEditor::compact([['url' => 'u', 'text' => $long]], $this->draft());
+        $this->assertLessThan(mb_strlen($long), mb_strlen($out[0]['text']));
+        $this->assertLessThanOrEqual(4000, mb_strlen($out[0]['text']));
+        $this->assertStringContainsString('51-49 on Tuesday', $out[0]['text']);      // the opening is always kept
+        $this->assertStringContainsString('farm bill vote came after', $out[0]['text']);
+        $short = OpenAiEditor::compact($this->sources(), $this->draft());
+        $this->assertSame($this->sources()[0]['text'], $short[0]['text']);           // a short source is sent whole
+    }
+
+    public function test_cascade_first_check_uses_its_own_reasoning_setting(): void
+    {
+        $this->cascade();
+        Setting::put('openai_editor_first_reasoning', 'none');
+        $this->replies = [self::reply('approved', [], [], [['claim' => '52-48', 'problem' => 'unclear']]), self::reply('approved')];
+        $this->review();
+        $this->assertSame('none', $this->calls[0]['reasoning_effort']);
+        $this->assertSame('low', $this->calls[1]['reasoning_effort']);
+    }
+
     public function test_cascade_a_concern_gets_a_second_opinion_on_the_corrected_draft(): void
     {
         $this->cascade();

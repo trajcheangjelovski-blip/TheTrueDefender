@@ -122,14 +122,17 @@ final class EditorResearch
     }
 
     /** The paragraphs most relevant to the claim (the opening paragraph always: it carries the date line). */
-    public static function passages(string $text, string $about): string
+    public static function passages(string $text, string $about, int $maxChars = self::PASSAGE_CHARS): string
     {
+        if (mb_strlen(trim($text)) <= $maxChars) {
+            return trim($text);   // short enough: keep it whole
+        }
         $paras = array_values(array_filter(array_map('trim', preg_split('/\n{2,}|\r\n\r\n/', $text) ?: []), fn ($p) => mb_strlen($p) >= 40));
         if (count($paras) <= 1) {
             $paras = array_values(array_filter(array_map('trim', preg_split('/(?:(?<=[.!?])|(?<=[.!?]["”]))\s+(?=[A-Z“"])/u', $text) ?: [])));
         }
         preg_match_all('/\p{L}{4,}|\d[\d,.%]*/u', mb_strtolower($about), $m);
-        $terms = array_unique($m[0]);
+        $terms = array_diff(array_unique($m[0]), self::COMMON);
         $scored = [];
         foreach ($paras as $i => $p) {
             $low = mb_strtolower($p);
@@ -143,16 +146,24 @@ final class EditorResearch
         $keep = [];
         $len = 0;
         foreach (array_keys($scored) as $i) {
-            if ($scored[$i] === 0 || $len + mb_strlen($paras[$i]) > self::PASSAGE_CHARS) {
+            if ($scored[$i] === 0 || $len + mb_strlen($paras[$i]) > $maxChars) {
                 continue;
             }
             $keep[] = $i;
-            $len += mb_strlen($paras[$i]);
+            $len += mb_strlen($paras[$i]) + 2;   // with its separator
         }
         sort($keep);
+        if ($keep === []) {
+            return trim(mb_substr($text, 0, $maxChars));   // an opening paragraph longer than the budget
+        }
 
         return implode("\n\n", array_map(fn ($i) => $paras[$i], $keep));
     }
+
+    /** Words too common to say whether a paragraph is about the claim. */
+    private const COMMON = ['that', 'with', 'from', 'have', 'this', 'said', 'says', 'were', 'been', 'their', 'they', 'will', 'would',
+        'about', 'which', 'when', 'what', 'after', 'also', 'more', 'than', 'into', 'over', 'some', 'there', 'other', 'could',
+        'while', 'where', 'according', 'told', 'last', 'first', 'just', 'only', 'very', 'such', 'them', 'these', 'those'];
 
     /** Remove sentences that address an AI instead of reporting news. Returns [text, number removed]. */
     public static function stripInstructions(string $text): array
