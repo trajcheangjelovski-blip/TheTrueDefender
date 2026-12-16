@@ -38,7 +38,8 @@ class PostsPreviewEditor extends Command
             EditorSettings::$override[EditorSettings::KEY_SETTING] = null;
             config(['services.openai.editor_key' => 'sk-mock-preview-0000']);
             Http::fake(['api.openai.com/*' => function ($request) {
-                $research = data_get($request->data(), 'response_format.json_schema.name') === 'openai_editor_research';
+                // Any call after the first (research follow-up or second opinion) is the final one: approve.
+                $research = data_get($request->data(), 'response_format.json_schema.name') !== 'openai_source_editor';
                 $reply = $research
                     ? ['decision' => 'approved', 'hold_reason' => '', 'concerns' => [], 'search_requests' => [], 'edits' => []]
                     : ['decision' => 'needs_research', 'hold_reason' => '', 'edits' => [],
