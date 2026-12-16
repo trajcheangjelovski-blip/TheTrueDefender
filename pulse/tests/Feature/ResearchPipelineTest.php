@@ -565,6 +565,24 @@ class ResearchPipelineTest extends TestCase
         $this->assertSame(FactChecker::RETRY_ISSUES, $this->sent['fact_check']['response_format']['json_schema']['schema']['properties']['issues']['maxItems']);
     }
 
+    public function test_a_critical_finding_whose_fix_changes_nothing_does_not_hold_the_story(): void
+    {
+        $url = 'https://www.foxnews.com/us/a';
+        $other = 'https://www.apnews.com/a';
+        $this->pages([$url => $this->text('shooting'), $other => $this->text('shooting')]);
+        $noOp = ['claims_checked' => 9, 'issues' => [['severity' => 'critical', 'claim' => "The headline 'Police say National Guard member was shot in Washington, DC' states it as fact",
+            'problem' => 'The headline should reflect that police said it.', 'fix' => "Change headline to: 'Police say National Guard member was shot in Washington, D.C.'"]],
+            'source_conflicts' => [], 'unverified' => [], 'sensitive' => true, 'summary' => 'Headline wording.'];
+        $this->ai($this->researchPackage(), ['fact_check' => $noOp]);
+        $post = $this->story([$url, $other]);
+        app(EditorialPipeline::class)->processDraft($post, 2);
+        $post->refresh();
+
+        $this->assertSame('ready', $post->review_status, json_encode($post->fact_check));
+        $this->assertSame('minor', $post->fact_check['issues'][0]['severity']);
+        $this->assertStringContainsString('leaves the text as it is', $post->fact_check['issues'][0]['problem']);
+    }
+
     public function test_a_fact_check_cut_off_twice_still_holds_the_story(): void
     {
         $url = 'https://www.foxnews.com/us/a';

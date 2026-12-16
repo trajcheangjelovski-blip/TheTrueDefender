@@ -314,6 +314,11 @@ class FactChecker
             if (($i['severity'] ?? '') === 'critical' && self::agreesWithSource((string) ($i['problem'] ?? ''))) {
                 $issues[$k]['severity'] = 'minor';
                 $issues[$k]['problem'] = trim((string) $i['problem']) . ' (Not a block: the checker\'s own explanation says the article matches a source or is correct.)';
+            } elseif (($i['severity'] ?? '') === 'critical' && self::noOpFix($i, $title, $excerpt)) {
+                // 16 Dec 2026, #805: "Change headline to: 'Army soldier testifies he did not believe…'", the headline
+                // it already had ("didn't"), held a correct story twice. A fix that changes nothing is not a finding.
+                $issues[$k]['severity'] = 'minor';
+                $issues[$k]['problem'] = trim((string) $i['problem']) . ' (Not a block: the proposed fix leaves the text as it is.)';
             }
         }
         $issues = array_merge($issues, \App\Support\ExactQuoteVerifier::findings($bodyHtml, $sources, $issues));
@@ -381,12 +386,57 @@ class FactChecker
             . '|not (an|a factual) error|not critical)/iu', $problem);
     }
 
+    /**
+     * Does a finding's fix change nothing? True when the fix says no change is needed, or every text it quotes
+     * reads the same (contractions, case and punctuation aside) as the headline, the summary or the text the
+     * claim quotes. A fix that quotes nothing, or quotes a different wording, is a real fix.
+     */
+    public static function noOpFix(array $issue, string $title = '', string $excerpt = ''): bool
+    {
+        $fix = trim((string) ($issue['fix'] ?? ''));
+        if (preg_match('/^(none|n\/a|no (change|fix|correction|issue)s?( (is |are )?(needed|required|necessary))?|leave (it|as is)( as it is)?)\.?$/iu', $fix)) {
+            return true;
+        }
+        $quoted = self::quotedSpans($fix);
+        if ($quoted === []) {
+            return false;
+        }
+        $current = array_map([self::class, 'sameText'], array_merge([$title, strip_tags($excerpt)], self::quotedSpans((string) ($issue['claim'] ?? ''))));
+        foreach ($quoted as $q) {
+            if (! in_array(self::sameText($q), $current, true)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** Texts of 12+ characters in quotes; an apostrophe inside a word ("didn't") does not end a quote. */
+    private static function quotedSpans(string $text): array
+    {
+        preg_match_all('/(?<![\p{L}\p{N}])[\'‘"“](.{12,}?)[\'’"”](?![\p{L}\p{N}])/u', $text, $m);
+
+        return array_values(array_filter(array_map('trim', $m[1]), fn ($s) => self::sameText($s) !== ''));
+    }
+
+    /** Text compared without case, punctuation or contractions: "didn't" reads as "did not". */
+    private static function sameText(string $text): string
+    {
+        $t = mb_strtolower(html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        $t = str_replace(['’', '‘'], "'", $t);
+        $t = preg_replace(["/\\bwon't\\b/u", "/\\bcan't\\b/u", "/n't\\b/u", "/'re\\b/u", "/'ve\\b/u", "/'ll\\b/u", "/'m\\b/u"], ['will not', 'can not', ' not', ' are', ' have', ' will', ' am'], $t);
+        $t = str_replace('cannot', 'can not', $t);
+        $t = preg_replace("/(?<=\\p{L})[.'](?=\\p{L})|(?<=\\b\\p{L})\\.(?!\\p{L})/u", '', $t);   // "D.C." reads as "DC", "O'Neil" as "ONeil"
+
+        return trim(preg_replace('/\s+/u', ' ', preg_replace('/[^\p{L}\p{N}]+/u', ' ', $t)));
+    }
+
     /** Does a finding's own explanation conclude there is nothing wrong? */
     public static function saysNoProblem(string $problem): bool
     {
         $p = mb_strtolower(trim($problem));
 
-        return (bool) preg_match('/\bno (error|issue|problem|discrepancy|correction|change)s?( (found|here|needed|required))?\b\.?\s*$/u', $p)
+        return (bool) preg_match('/\bno (error|issue|problem|discrepancy|correction|change)s?( (found|needed|required))?( here)?\b\.?\s*$/u', $p)
             || (bool) preg_match('/\b(this|that|it|the claim|the article|the statement) (is|are) (fully |correctly |accurately |well[- ])?(supported|accurate|correct|consistent)( by (both |the )?sources?( \d)?)?\.?\s*$/u', $p);
     }
 

@@ -41,6 +41,26 @@ class FailedRepeatTest extends TestCase
         }
     }
 
+    // 16 Dec 2026, #805: a "critical" headline finding whose fix was the same headline held a correct story twice.
+    public function test_a_fix_that_changes_nothing_is_recognised(): void
+    {
+        $title = "Army soldier testifies he didn't believe Maduro bets were illegal";
+        $this->assertTrue(FactChecker::noOpFix(['claim' => "The headline '{$title}' presents the defense's argument as fact",
+            'fix' => "Change headline to: 'Army soldier testifies he did not believe Maduro bets were illegal'."], $title));
+        $this->assertTrue(FactChecker::noOpFix(['claim' => 'x', 'fix' => 'None.'], $title));
+        $this->assertTrue(FactChecker::noOpFix(['claim' => 'x', 'fix' => 'No change needed'], $title));
+        $this->assertTrue(FactChecker::noOpFix(['claim' => "The article says 'police confirmed two deaths on Tuesday'",
+            'fix' => 'Keep: "Police confirmed two deaths on Tuesday."'], ''));
+
+        // Real fixes: a different wording, an attribution added, or no quoted text at all.
+        $this->assertFalse(FactChecker::noOpFix(['claim' => "The headline '{$title}'",
+            'fix' => "Change headline to: 'Army soldier testifies he didn't believe Maduro bets were illegal, as prosecutors allege otherwise'"], $title));
+        $this->assertFalse(FactChecker::noOpFix(['claim' => 'x', 'fix' => "Change headline to: 'Soldier says he did not think Maduro bets broke the law'"], $title));
+        $this->assertFalse(FactChecker::noOpFix(['claim' => 'x', 'fix' => 'Attribute the claim to the New York Post.'], $title));
+        $this->assertFalse(FactChecker::noOpFix(['claim' => 'x', 'fix' => ''], $title));
+        $this->assertTrue(FactChecker::saysNoProblem('No issue found here.'));
+    }
+
     private function story(string $review, int $hoursAgo = 1, string $title = 'AOC to run for Senate'): Post
     {
         $cat = Category::firstOrCreate(['slug' => 'politics'], ['name' => 'Politics']);
