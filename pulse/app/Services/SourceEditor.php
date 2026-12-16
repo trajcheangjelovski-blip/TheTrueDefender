@@ -106,8 +106,16 @@ final class SourceEditor
             $field = $edit['field'] ?? '';
             $old = $edit['original'] ?? null;
             $new = $edit['replacement'] ?? null;
-            if (! in_array($field, self::FIELDS, true) || ! is_string($old) || trim($old) === '' || ! is_string($new)
-                || substr_count($draft[$field] ?? '', $old) !== 1) {
+            if (! in_array($field, self::FIELDS, true) || ! is_string($old) || trim($old) === '' || ! is_string($new)) {
+                $dropped[$i] = 'did not uniquely match the draft';
+
+                continue;
+            }
+            // The editor quotes visible text. When it is not in the field literally (a link or <em> inside it, or
+            // curly vs straight quotes), find the one span whose visible text it is (16 Dec 2026: #804, a correction
+            // spanning "<a href=…>the New York Post</a>" was rejected twice, sending a correct fix to a second opinion).
+            $span = substr_count($draft[$field] ?? '', $old) === 1 ? null : self::locate((string) ($draft[$field] ?? ''), $old);
+            if ($span === null && substr_count($draft[$field] ?? '', $old) !== 1) {
                 $dropped[$i] = 'did not uniquely match the draft';
 
                 continue;
@@ -136,6 +144,19 @@ final class SourceEditor
 
                     continue;
                 }
+            }
+            if ($span !== null) {
+                [$start, $length, $links] = $span;
+                $rebuilt = self::withLinks($new, $links, $field === 'body');
+                if ($rebuilt === null && $type === 'style') {
+                    $dropped[$i] = 'a style edit may not remove a link';
+
+                    continue;
+                }
+                // A fact edit that replaces the linked words (a wrong outlet, say) drops that link with them.
+                $byField[$field][] = [$start, $length, $rebuilt ?? ($field === 'body' ? htmlspecialchars($new, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', false) : $new)];
+
+                continue;
             }
             $start = strpos($draft[$field], $old);
             if ($field === 'body') {
@@ -177,6 +198,81 @@ final class SourceEditor
         }
 
         return $draft;
+    }
+
+    /** Inline tags a correction may span; anything else (a paragraph or heading boundary) never. */
+    private const INLINE = 'a|em|strong|i|b|span';
+
+    /**
+     * The one span of $html whose visible text is $text, allowing inline tags between characters and either form of
+     * quotes, apostrophes, dashes and ampersands. Returns [byte offset, byte length, [[<a …>, link text], …]] or null
+     * when there is no such span, more than one, or it crosses a paragraph.
+     */
+    public static function locate(string $html, string $text): ?array
+    {
+        $tag = '(?:</?(?:' . self::INLINE . ')\b[^>]*>)*';
+        $alt = ["'" => "(?:'|’|‘|&#0?39;|&apos;|&rsquo;)", '’' => "(?:'|’|&#0?39;|&rsquo;)", '‘' => "(?:'|‘|&#0?39;|&lsquo;)",
+            '"' => '(?:"|“|”|&quot;|&ldquo;|&rdquo;)', '“' => '(?:"|“|&quot;|&ldquo;)', '”' => '(?:"|”|&quot;|&rdquo;)',
+            '&' => '(?:&|&amp;)', '—' => '(?:—|&mdash;)', '–' => '(?:–|&ndash;)', '-' => '(?:-|‑)'];
+        $chars = preg_split('//u', trim($text), -1, PREG_SPLIT_NO_EMPTY);
+        if (! $chars || count($chars) > 1500) {
+            return null;
+        }
+        $pattern = '';
+        $space = false;
+        foreach ($chars as $c) {
+            if (preg_match('/\s/u', $c)) {
+                $space = true;
+
+                continue;
+            }
+            if ($pattern !== '') {
+                $pattern .= $space ? $tag . '\s+' . $tag : $tag;
+            }
+            $space = false;
+            $pattern .= $alt[$c] ?? preg_quote($c, '~');
+        }
+        // Opening tags just before and closing tags just after belong to the span: "…the New York Post</a>".
+        $pattern = '(?:<(?:' . self::INLINE . ')\b[^>]*>)*' . $pattern . '(?:</(?:' . self::INLINE . ')>)*';
+        if (@preg_match_all('~' . $pattern . '~u', $html, $m, PREG_OFFSET_CAPTURE) !== 1) {
+            return null;
+        }
+        [$match, $offset] = $m[0][0];
+        // Opening and closing tags must balance inside the span, so the edit never leaves half a link.
+        preg_match_all('~<(/?)(' . self::INLINE . ')\b[^>]*>~i', $match, $tags, PREG_SET_ORDER);
+        $depth = [];
+        foreach ($tags as $t) {
+            $name = strtolower($t[2]);
+            $depth[$name] = ($depth[$name] ?? 0) + ($t[1] === '/' ? -1 : 1);
+            if ($depth[$name] < 0) {
+                return null;
+            }
+        }
+        if (array_filter($depth)) {
+            return null;
+        }
+        preg_match_all('~(<a\b[^>]*>)(.*?)</a>~is', $match, $links, PREG_SET_ORDER);
+
+        return [$offset, strlen($match), array_map(fn ($l) => [$l[1], html_entity_decode(strip_tags($l[2]), ENT_QUOTES | ENT_HTML5, 'UTF-8')], $links)];
+    }
+
+    /** The replacement with each link put back around its words; null when a link's words are no longer in it. */
+    private static function withLinks(string $new, array $links, bool $html): ?string
+    {
+        if (! $html) {
+            return $links ? null : $new;
+        }
+        $out = htmlspecialchars($new, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', false);
+        foreach ($links as [$open, $words]) {
+            $esc = htmlspecialchars($words, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', false);
+            $at = $esc === '' ? false : strpos($out, $esc);
+            if ($at === false) {
+                return null;
+            }
+            $out = substr_replace($out, $open . $esc . '</a>', $at, strlen($esc));
+        }
+
+        return $out;
     }
 
     /** Why a style edit is not purely stylistic (null = fine): it may not bring in new numbers, names or quotations. */

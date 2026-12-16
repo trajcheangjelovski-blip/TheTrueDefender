@@ -48,6 +48,45 @@ class SourceEditorTest extends TestCase
         $this->assertSame([0 => 'crossed markup'], $dropped);
     }
 
+    // 16 Dec 2026, #804: corrections quoting a sentence with a link in it were rejected, twice.
+    private const LINKED = '<p>Ms. James&#039; office subpoenaed Nvidia last month, according to <a href="https://nypost.com/x">the New York Post</a>.</p><p>Next paragraph.</p>';
+
+    public function test_a_correction_across_a_link_applies_and_keeps_the_link(): void
+    {
+        $result = SourceEditor::apply(['body' => self::LINKED], [
+            ['type' => 'fact', 'field' => 'body', 'original' => "Ms. James' office subpoenaed Nvidia last month, according to the New York Post.",
+                'replacement' => "Ms. James' office subpoenaed Nvidia in November, according to the New York Post.", 'source_index' => 0, 'quote' => 'subpoenaed Nvidia in November'],
+        ], [['text' => 'The attorney general subpoenaed Nvidia in November.']], $dropped);
+        $this->assertSame([], $dropped);
+        $this->assertSame('<p>Ms. James&#039; office subpoenaed Nvidia in November, according to <a href="https://nypost.com/x">the New York Post</a>.</p><p>Next paragraph.</p>', $result['body']);
+    }
+
+    public function test_a_fact_correction_of_the_linked_outlet_drops_that_link(): void
+    {
+        $result = SourceEditor::apply(['body' => self::LINKED], [
+            ['type' => 'fact', 'field' => 'body', 'original' => 'according to the New York Post', 'replacement' => 'the Wall Street Journal reported', 'source_index' => 0, 'quote' => 'the Wall Street Journal reported'],
+        ], [['text' => 'The subpoena came last month, the Wall Street Journal reported.']], $dropped);
+        $this->assertSame([], $dropped);
+        $this->assertStringContainsString('last month, the Wall Street Journal reported.</p>', $result['body']);
+        $this->assertStringNotContainsString('nypost.com', $result['body']);
+    }
+
+    public function test_a_style_edit_may_not_remove_a_link_or_cross_a_paragraph(): void
+    {
+        $result = SourceEditor::apply(['body' => self::LINKED], [
+            ['type' => 'style', 'field' => 'body', 'original' => 'according to the New York Post', 'replacement' => 'reports said'],
+            ['type' => 'style', 'field' => 'body', 'original' => 'the New York Post. Next paragraph.', 'replacement' => 'the New York Post. Next.'],
+        ], [], $dropped);
+        $this->assertSame(self::LINKED, $result['body']);
+        $this->assertSame([0 => 'a style edit may not remove a link', 1 => 'did not uniquely match the draft'], $dropped);
+    }
+
+    public function test_locate_finds_curly_quotes_and_rejects_half_a_link(): void
+    {
+        $this->assertNotNull(SourceEditor::locate('<p>It’s “done,” he said.</p>', 'It\'s "done," he said.'));
+        $this->assertNull(SourceEditor::locate(self::LINKED, 'according to the New'));   // would cut the link open
+    }
+
     public function test_overlapping_corrections_are_rejected_together(): void
     {
         $this->expectException(UnexpectedValueException::class);
