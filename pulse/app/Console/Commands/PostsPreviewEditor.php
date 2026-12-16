@@ -53,7 +53,7 @@ class PostsPreviewEditor extends Command
             EditorSettings::$override['openai_editor_monthly_usd'] = '1000';
             DB::beginTransaction();   // the mock leaves no ledger rows behind
         } else {
-            $this->warn('REAL PREVIEW: this makes paid OpenAI call(s) (' . EditorSettings::model() . '), counted against the monthly limit. Nothing is saved to the article.');
+            $this->warn('REAL PREVIEW: this makes paid OpenAI call(s) (' . (EditorSettings::strategy() === 'cascade' ? EditorSettings::firstModel() . ', then ' . EditorSettings::model() . ' only if needed' : EditorSettings::model()) . '), counted against the monthly limit. Nothing is saved to the article.');
         }
 
         try {

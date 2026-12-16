@@ -98,7 +98,8 @@ final class OpenAiEditor
         if (! $evidence) {
             return $this->finishSkip($draft, 'no_evidence', 'no readable source passages', $save);
         }
-        $copied = EditorSettings::improvements() ? SourceEditor::copiedSentences((string) ($draft['body'] ?? ''), $evidence) : [];
+        // The 3 most-copied sentences only: each rewrite is paid output.
+        $copied = EditorSettings::improvements() ? SourceEditor::copiedSentences((string) ($draft['body'] ?? ''), $evidence, 3) : [];
         $evidence = self::compact($evidence, $draft);
         $this->rec['sources'] = array_map(fn ($s) => Arr::only($s, ['name', 'url', 'published_at', 'modified_at']), $evidence);
         $context = [
