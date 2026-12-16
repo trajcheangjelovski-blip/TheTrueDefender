@@ -122,10 +122,16 @@ class HeadlineGuard
     /** A correction may not bring a name, number or superlative the article does not have. */
     public static function safe(string $text, string $reference, int $limit): bool
     {
-        if (mb_strlen($text) > $limit) {
+        if (mb_strlen($text) > $limit || self::placeholder($text)) {
             return false;
         }
         $ref = mb_strtolower($reference);
+        // A correction is a rewording of the article: most of its words must come from it.
+        preg_match_all('/\p{L}{4,}/u', mb_strtolower($text), $words);
+        $found = count(array_filter($words[0], fn ($w) => str_contains($ref, $w)));
+        if (count($words[0]) < 2 || $found < 0.4 * count($words[0])) {
+            return false;
+        }
         preg_match_all('/\d[\d,.]*/u', $text, $nums);
         foreach ($nums[0] as $n) {
             if (! str_contains($ref, rtrim($n, '.,'))) {
@@ -142,6 +148,15 @@ class HeadlineGuard
         }
 
         return HeadlineClaimCheck::unsupportedAbsolutes($text, $reference) === [];
+    }
+
+    /**
+     * The reply's own format or a placeholder instead of a correction. 9 Dec 2026, #182: the search title went live as
+     * "ok=true/false, problem: ..., corrected_version: ...", which has no number or name for safe() to catch.
+     */
+    public static function placeholder(string $text): bool
+    {
+        return (bool) preg_match('/\b(ok|problem|corrected(_version)?|field|headline|social_text|meta_title)\s*[:=]|true\s*\/\s*false|\.\.\.|…|[{}<>\[\]]/iu', $text);
     }
 
     /** The article's checked summary as a caption (first sentence, within the caption limit). */

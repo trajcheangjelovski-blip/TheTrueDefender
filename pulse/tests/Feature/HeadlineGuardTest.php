@@ -63,6 +63,21 @@ class HeadlineGuardTest extends TestCase
         $this->assertStringStartsWith('The Office of Personnel Management issued a final rule', $post->social_text, 'the checked summary instead');
     }
 
+    public function test_an_echoed_reply_format_never_becomes_the_search_title(): void
+    {
+        $post = $this->makePost();
+        $post->meta_title = 'Federal performance reviews capped at 30 days';
+        app(HeadlineGuard::class)->review($post, ['meta_title'], $this->ai([
+            ['field' => 'meta_title', 'ok' => false, 'problem' => 'term swap', 'corrected' => 'ok=true/false, problem: ..., corrected_version: ...'],
+        ]));
+
+        $this->assertStringNotContainsString('ok=', $post->meta_title);
+        $this->assertStringStartsWith('Trump admin limits federal performance', $post->meta_title, 'falls back to the headline');
+        $this->assertTrue(HeadlineGuard::placeholder('{corrected}'));
+        $this->assertFalse(HeadlineGuard::placeholder('Underperforming federal employees now get 30 days to improve'));
+        $this->assertFalse(HeadlineGuard::safe('Senate passes farm bill after midnight vote', 'The rule limits performance improvement periods.', 60), 'off-topic');
+    }
+
     public function test_texts_that_are_fine_are_left_alone_and_a_failed_call_changes_nothing(): void
     {
         $post = $this->makePost();
