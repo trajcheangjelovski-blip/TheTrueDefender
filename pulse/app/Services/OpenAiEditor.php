@@ -115,12 +115,21 @@ final class OpenAiEditor
         // ── Call 1 ──
         [$reply, $fail] = $this->call($ai, $post, 'openai_source_editor', $first, $cascade ? 'first_review' : 'review', $draft, $evidence, $context, 'first',
             ['research_available' => $researchOk, 'max_searches' => $researchOk ? EditorSettings::maxSearches() : 0, 'writing_improvements' => EditorSettings::improvements(), 'copied_wording' => $copied]);
+        // #866: never parse a truncated reply. Spend at most the unused second slot
+        // on a short factual review, with the same evidence and no third call.
+        $compact = $reply === null && $fail[0] === 'invalid_output' && $ai->lastOutcome === 'truncated'
+            && EditorSettings::maxCalls() >= 2;
+        if ($compact) {
+            [$reply, $fail] = $this->call($ai, $post, 'openai_editor_second', $first, 'compact_retry',
+                $draft, $evidence, $context, 'compact', ['research_available' => false, 'max_searches' => 0,
+                    'writing_improvements' => false]);
+        }
         if ($reply === null) {
             return $this->finishSkip($draft, $fail[0], $fail[1], $save);
         }
         $this->rec['decision'] = $reply['decision'];
 
-        if ($cascade) {
+        if ($cascade && ! $compact) {
             return $this->secondOpinion($ai, $post, $draft, $reply, $evidence, $context, $researchOk, $first, $model, $save);
         }
 
@@ -165,7 +174,10 @@ final class OpenAiEditor
         }
 
         // approved / corrected
-        [$edited, $concerns, $badFacts] = $this->applyReply($draft, $reply, $evidence, $model);
+        if ($compact) {
+            $reply['edits'] = array_values(array_filter($reply['edits'], fn ($edit) => ($edit['type'] ?? '') === 'fact'));
+        }
+        [$edited, $concerns, $badFacts] = $this->applyReply($draft, $reply, $evidence, $compact ? $first : $model);
 
         return $this->conclude($edited, $concerns, $badFacts, $added, $save);
     }
@@ -331,7 +343,7 @@ final class OpenAiEditor
     {
         $followUp = $kind !== 'first';
         $input = SourceEditor::input($draft, $evidence, $context, $options);
-        $system = SourceEditor::prompt($followUp, EditorSettings::improvements(), $kind === 'second');
+        $system = SourceEditor::prompt($followUp, $kind !== 'compact' && EditorSettings::improvements(), $kind === 'second', $kind === 'compact');
         $limit = SourceEditor::MAX_INPUT_BYTES + ($followUp ? 14000 : 0);
         if (strlen($input) > $limit) {
             return [null, ['too_large', 'draft and sources exceed the ' . intdiv($limit, 1000) . ' KB limit']];
@@ -341,12 +353,15 @@ final class OpenAiEditor
         if ($worst === null) {
             return [null, ['unpriced_model', "no known price for {$model}, so its cost cannot be limited"]];
         }
+        if ($kind === 'compact' && ! EditorPriority::secondOpinionFits($worst)) {
+            return [null, ['second_opinion_budget', 'Truncated first response. Budget reserved for remaining first reviews.']];
+        }
         $reservation = EditorBudget::reserve($worst, $post?->id, $ledgerStage, $model);
         if ($reservation === null) {
             return [null, ['budget_exhausted', sprintf('monthly limit reached ($%.2f of $%.2f committed)', EditorBudget::spent(), EditorBudget::limit())]];
         }
 
-        $effort = $kind === 'first' && EditorSettings::strategy() === 'cascade' ? EditorSettings::firstReasoning() : EditorSettings::reasoning();
+        $effort = in_array($kind, ['first', 'compact'], true) && EditorSettings::strategy() === 'cascade' ? EditorSettings::firstReasoning() : EditorSettings::reasoning();
         $raw = $ai->json($stage, $system, $input, $schema, $model, EditorSettings::flex() ? 300 : 150, $effort);
         if ($ai->lastOutcome === 'not_sent') {
             // Refused before sending (the pipeline's own per-article call/size/cost limits): nothing to pay, no pause.

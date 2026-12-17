@@ -84,8 +84,14 @@ final class SourceEditor
         ], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     }
 
-    public static function prompt(bool $followUp, bool $improvements, bool $second = false): string
+    public static function prompt(bool $followUp, bool $improvements, bool $second = false, bool $compact = false): string
     {
+        if ($compact) {
+            return self::PROMPT . "\nFinal facts-only review. No style edits or searches. Return at most four short fact edits."
+                . " Use unique short phrases, one brief continuous source quote per edit and a short reason."
+                . " If unresolved errors remain or cannot fit, hold with a concise reason. Never repeat the article.";
+        }
+
         return self::PROMPT
             . ($improvements ? self::STYLE : "\nMake only fact edits: no style edits in this review.\n")
             . self::CHECKLIST . ($improvements ? self::CHECKLIST_COPY : '')
@@ -412,7 +418,7 @@ word from that source that proves the replacement (a deletion of an unsupported 
 quote). Give every edit a short reason.
 If sources materially disagree, attribute each version or hold. Hold (decision "hold", with hold_reason) only
 when the central event is unsupported or credible sources conflict on it in a way attribution cannot fix.
-Keep replies compact: no edits for correct text, empty lists when there is nothing to report.
+Give factual changes first. Keep reasons and evidence quotes brief. At most two optional style edits. Omit unchanged text and use empty lists when there is nothing to report.
 
 PROMPT;
 

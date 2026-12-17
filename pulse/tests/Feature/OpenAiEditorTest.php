@@ -68,7 +68,7 @@ class OpenAiEditorTest extends TestCase
                 $content = is_string($r) ? substr($r, 4) : json_encode($r);
 
                 return Http::response(['model' => $request->data()['model'] ?? 'gpt-5.4', 'usage' => ['prompt_tokens' => 4000, 'completion_tokens' => 800],
-                    'choices' => [['finish_reason' => 'stop', 'message' => ['content' => $content]]]]);
+                    'choices' => [['finish_reason' => $r === 'raw:truncated' ? 'length' : 'stop', 'message' => ['content' => $content]]]]);
             },
             'searxng.test/*' => function ($request) {
                 $this->searxRequests[] = $request->data();
@@ -131,6 +131,40 @@ class OpenAiEditorTest extends TestCase
     private function review(?array $draft = null, array $fc = []): array
     {
         return app(OpenAiEditor::class)->review(new AiClient, null, $draft ?? $this->draft(), $this->sources(), $fc);
+    }
+
+    public function test_866_truncated_first_review_uses_only_the_remaining_slot(): void
+    {
+        Setting::put('openai_editor_strategy', 'cascade');
+        Setting::put('openai_editor_articles_per_day', '1');
+        $this->replies = ['raw:truncated', self::reply('corrected', [self::fact('52-48', '51-49', 0, 'passed the farm bill 51-49')])];
+        $r = $this->review();
+        $this->assertCount(2, $this->calls);
+        $this->assertSame($this->calls[0]['model'], $this->calls[1]['model']);
+        $this->assertStringContainsString('Final facts-only', $this->calls[1]['messages'][0]['content']);
+        $this->assertSame('corrected', $r['outcome']);
+        $this->assertStringContainsString('51-49', $r['draft']['body']);
+        $this->assertSame(2, EditorLedgerEntry::where('status', 'charged')->count());
+    }
+
+    public function test_truncation_respects_a_single_call_limit(): void
+    {
+        Setting::put('openai_editor_max_calls', '1');
+        $this->replies = ['raw:truncated'];
+        $r = $this->review();
+        $this->assertSame('skipped', $r['outcome']);
+        $this->assertSame('invalid_output', $r['reason_code']);
+        $this->assertCount(1, $this->calls);
+    }
+
+    public function test_two_truncations_never_trigger_a_third_call(): void
+    {
+        Setting::put('openai_editor_articles_per_day', '1');
+        $this->replies = ['raw:truncated', 'raw:truncated'];
+        $r = $this->review();
+        $this->assertCount(2, $this->calls);
+        $this->assertSame('skipped', $r['outcome']);
+        $this->assertSame($this->draft(), $r['draft']);
     }
 
     // 1

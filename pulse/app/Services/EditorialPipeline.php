@@ -160,7 +160,9 @@ class EditorialPipeline
             $review = null;
             \App\Support\EditorialLog::write("Editorial pipeline #{$post->id}: OpenAI editor error, continuing locally — " . \Illuminate\Support\Str::limit($e->getMessage(), 200));
         }
-        $finalReview = $review !== null && $review['outcome'] !== 'skipped';
+        // A paid, unusable response still ends the AI stage. The already checked
+        // local draft keeps its skipped outcome, never an invented OpenAI approval.
+        $finalReview = $review !== null && ($review['outcome'] !== 'skipped' || ($review['report']['usd'] ?? 0) > 0);
         $manualReason = null;
         if ($review !== null) {
             $report = $review['report'];
