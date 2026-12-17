@@ -490,22 +490,16 @@ Give factual changes first. Keep reasons and evidence quotes brief. Use short re
 PROMPT;
 
     private const STYLE = <<<'PROMPT'
-After facts, copy-edit for a 9/10 newsroom standard. Do not grade the story. Use up to four targeted style edits
-besides copied wording. Lead with who did what, where and why it matters. Make the excerpt add a distinct detail.
-Split dense sentences, prefer active verbs, remove filler and repeated conclusions. Preserve every qualification,
-legal distinction, attribution, direct quote and link. Never add a fact, name, number or quotation through style.
+Keep the reply short. Use the smallest unique text spans for facts, no HTML, reasons under ten words and
+the shortest sufficient evidence. Never echo a paragraph when a phrase will do. Put readability in copy only.
+Reserve style edits in edits for copied wording or a seriously unclear lead. Preserve attribution and links.
 Complete every requested copy field separately from edits. For each sentence in options.simplify, return
 only the clearer replacement in its matching copy field. Use short common words, split clauses into two
 sentences and keep all names, attribution, figures, conditions and legal terms. Preserve the meaning exactly.
 Use an empty string only for conflicts with fact edits or unsafe rewrites. Never duplicate these in edits.
 For copy.search_title write a complete short headline (40–55 characters). For copy.search_description
 write a full sentence (130–150 characters) from the corrected lead. Do not repeat metadata in edits.
-For other readability improvements, Use reason "readability" for each such
-body style edit. Replace one unique full sentence at a time, outside quotes and links. Split long clauses,
-use plain verbs and keep names, figures, legal terms, attribution and qualifiers intact. Avoid overlap with facts.
-Search: use one specific subject phrase naturally in the first paragraph and meta_title (30–60 characters).
-Write a complete 120–160 character meta_description with the verified news, no teaser or cut-off ending.
-Replace the whole metadata value where needed. Keep dates and certainty consistent with the final article.
+Match the subject of search_title to the first paragraph using exact words where natural.
 If subheadings are requested, propose up to two at topic shifts, otherwise []. Use a neutral 2–6 word noun phrase
 copied from the next two paragraphs. Count <p> from 1, start at paragraph 3 or later, space by at least 3.
 
@@ -518,9 +512,8 @@ Required checks. Go through every item before deciding; each problem found is an
    excerpt, EVERY body paragraph including the first, social text, meta title and description) that says something
    "will" happen where the source says it "could", "may", "is expected to" or "forecasters say". Fix each one
    (type fact, quoting the hedged source passage).
-2. Dates. Find every event day given only as a weekday ("Sunday", "by Sunday and Monday") or as today, tomorrow or
-   this weekend, and add the date from now.calendar: "Sunday, Dec. 20" (type fact, quoting the source passage that
-   names the day).
+2. Dates. Use now.calendar to check consistency only. Never expand weekdays from the clock or publication date. Change a date only if the quoted
+   passage establishes the new date for this event. If unresolved and material, raise a concern.
 3. Credit. If a source says its information comes from another outlet, agency or forecaster ("according to the FOX
    Forecast Center"), our text must credit that originator; replace "according to [the outlet that republished
    it]" with the originator (type fact, quoting the passage that names it).

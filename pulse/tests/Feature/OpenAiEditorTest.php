@@ -141,6 +141,7 @@ class OpenAiEditorTest extends TestCase
         $r = $this->review();
         $this->assertCount(2, $this->calls);
         $this->assertSame($this->calls[0]['model'], $this->calls[1]['model']);
+        $this->assertArrayHasKey('search_description', $this->calls[1]['response_format']['json_schema']['schema']['properties']['copy']['properties']);
         $this->assertStringContainsString('Final facts-only', $this->calls[1]['messages'][0]['content']);
         $this->assertSame('corrected', $r['outcome']);
         $this->assertStringContainsString('51-49', $r['draft']['body']);

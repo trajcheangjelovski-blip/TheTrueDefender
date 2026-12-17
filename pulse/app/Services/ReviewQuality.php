@@ -175,6 +175,23 @@ final class ReviewQuality
             return $old;
         }
 
-        return SeoBooster::pickKeyword($title, $body) ?: SeoBooster::pickKeyword((string) $post->title, $body);
+        $intro = strip_tags($lead[1] ?? '');
+        $candidate = SeoBooster::pickKeyword($title, $body);
+        if ($candidate && mb_stripos($title, $candidate) !== false && mb_stripos($intro, $candidate) !== false) {
+            return $candidate;
+        }
+        // Prefer a named subject shared with the lead over an unrelated phrase in the headline.
+        preg_match_all('~\b[A-Z][a-zA-Z]{2,}\b~u', $title, $names);
+        $plain = strip_tags($body);
+        $words = max(1, str_word_count($plain));
+        foreach (array_diff($names[0], ['The', 'Why', 'How', 'Who', 'When', 'What', 'Where', 'New', 'After', 'Before']) as $name) {
+            $term = '~\b' . preg_quote($name, '~') . '\b~u';
+            $density = 100 * preg_match_all($term, $plain) / $words;
+            if (preg_match($term, $intro) && $density >= 0.3 && $density <= 2.5) {
+                return $name;
+            }
+        }
+
+        return $candidate ?: SeoBooster::pickKeyword((string) $post->title, $body);
     }
 }

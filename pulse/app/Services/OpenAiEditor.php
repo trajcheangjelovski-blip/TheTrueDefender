@@ -396,8 +396,9 @@ final class OpenAiEditor
             $options['copy_desk'] = ReviewQuality::hints($draft);
         }
         $slots = $targets = [];
-        if ($kind === 'first' && EditorSettings::improvements()) {
+        if (in_array($kind, ['first', 'compact'], true) && EditorSettings::improvements()) {
             $targets = ReviewQuality::targets($draft['body'] ?? '');
+            $targets = array_slice($targets, 0, $kind === 'compact' ? 3 : 7, true);
             $slots = ['search_title', 'search_description', ...array_keys($targets)];
             if ($targets) {
                 $options['simplify'] = $targets;
@@ -405,6 +406,12 @@ final class OpenAiEditor
         }
         $input = SourceEditor::input($draft, $evidence, $context, $options);
         $system = SourceEditor::prompt($followUp, $kind !== 'compact' && EditorSettings::improvements(), $kind === 'second', $kind === 'compact');
+        if ($kind === 'compact' && $slots) {
+            $system .= "\nAfter fact edits, fill the separate copy fields only. Give a complete search_title (40–55 characters)"
+                . " sharing the lead subject and a search_description sentence (130–150 characters). For each options.simplify"
+                . " sentence return simpler wording in its matching slot preserving all names, numbers, attribution and uncertainty."
+                . " Use an empty string for unsafe changes or overlap with facts.";
+        }
         $limit = SourceEditor::MAX_INPUT_BYTES + ($followUp ? 14000 : 0);
         if (strlen($input) > $limit && $targets) {
             unset($options['simplify']);
