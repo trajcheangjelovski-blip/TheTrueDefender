@@ -67,6 +67,7 @@ class ManageOpenAiEditor extends Page implements HasForms
             'openai_editor_priority_mode' => EditorSettings::priorityMode(),
             'openai_editor_fallback' => EditorSettings::fallback(),
             'openai_editor_improvements' => EditorSettings::improvements(),
+            'openai_editor_can_block' => EditorSettings::canBlock(),
             'openai_editor_detailed_log' => EditorSettings::detailedLog(),
             'openai_editor_reasoning' => EditorSettings::reasoning() ?? 'low',
             'openai_editor_first_reasoning' => EditorSettings::firstReasoning(),
@@ -154,6 +155,10 @@ class ManageOpenAiEditor extends Page implements HasForms
                         ->helperText(fn () => ($c = Cache::get(OpenAiEditor::COOLDOWN_KEY)) ? 'Paused now until ' . $c['until'] . ' (' . $c['why'] . ')' : 'Not paused. Resumes automatically after the pause or at the monthly reset.'),
                     Toggle::make('openai_editor_improvements')->label('Allow targeted writing improvements')
                         ->helperText('Headline, opening, grammar, clarity, SEO and social text. They may not add facts, numbers, names or quotes (checked in code).'),
+                    Toggle::make('openai_editor_can_block')->label('Let OpenAI stop articles')
+                        ->helperText('Off (recommended): OpenAI only improves articles the local check passed. A correction is used when the local re-check passes it; '
+                            . 'a concern it cannot settle is recorded on the article and in the monitor, and the article is published as checked locally. '
+                            . 'On: a concern sends the article back for a rewrite and can hold it for manual review.'),
                     Toggle::make('openai_editor_detailed_log')->label('Detailed editorial logging'),
                 ])->columns(2),
         ])->statePath('data');

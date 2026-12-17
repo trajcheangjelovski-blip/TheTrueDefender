@@ -90,6 +90,10 @@ class ResearchPipelineTest extends TestCase
 
     private int $cuts = 0;
 
+    private bool $recheckFailsAfterEditor = false;
+
+    private int $editorCalls = 0;
+
     private array $cutRequests = [];
 
     /** Fake every AI stage; $research is the package, $responses per stage. Re-callable within a test. */
@@ -106,6 +110,15 @@ class ResearchPipelineTest extends TestCase
             $responses = $this->responses;
             $stage = $request['response_format']['json_schema']['name'] ?? 'other';
             $this->sent[$stage] = $request->data();
+            if ($stage === 'openai_source_editor') {
+                $this->editorCalls++;
+            }
+            if ($stage === 'fact_check' && $this->recheckFailsAfterEditor && isset($this->sent['openai_source_editor'])) {
+                return Http::response(['choices' => [['message' => ['content' => json_encode(['claims_checked' => 8,
+                    'issues' => [['severity' => 'critical', 'claim' => 'Officials said detail 1', 'problem' => 'Not what the source says.', 'fix' => 'Remove it.']],
+                    'source_conflicts' => [], 'unverified' => [], 'sensitive' => true, 'summary' => 'Unsupported.'])], 'finish_reason' => 'stop']],
+                    'usage' => ['prompt_tokens' => 1000, 'completion_tokens' => 200]]);
+            }
             if (array_key_exists($stage, $responses) && $responses[$stage] === 500) {
                 return Http::response(['error' => ['message' => 'server error']], 500);
             }
@@ -625,8 +638,50 @@ class ResearchPipelineTest extends TestCase
         $this->assertSame('ready', $post->review_status);
     }
 
+    // 17 Dec 2026: with OpenAI on, nothing was published for 3.5 hours (16 Dec 11:24-15:00). By default the editor
+    // now improves a story the local check passed and never stops it.
+    public function test_by_default_an_unsettled_openai_concern_is_recorded_and_the_checked_draft_goes_out(): void
+    {
+        $post = $this->throughEditor(['decision' => 'approved', 'hold_reason' => '', 'search_requests' => [], 'edits' => [],
+            'concerns' => [['claim' => 'near Farragut Square', 'problem' => 'no source places it there']]]);
+        $this->assertSame('ready', $post->review_status, json_encode($post->fact_check));
+        $this->assertSame('sent_back', $post->research_package['openai_editor']['outcome']);
+        $this->assertStringContainsString('no source places it there', json_encode($post->research_package['openai_editor']));
+        $this->assertSame($this->article(), $post->body);
+        $this->assertNull(collect($post->fact_check['issues'] ?? [])->firstWhere('source', 'openai_editor'));
+    }
+
+    public function test_by_default_an_openai_hold_does_not_stop_the_checked_draft(): void
+    {
+        $post = $this->throughEditor(['decision' => 'hold', 'hold_reason' => 'The sources disagree on where it happened.', 'concerns' => [], 'search_requests' => [], 'edits' => []]);
+        $this->assertSame('ready', $post->review_status);
+        $this->assertSame('held', $post->research_package['openai_editor']['outcome']);
+        $this->assertEmpty($post->research_package['hold_reason'] ?? null);
+    }
+
+    public function test_a_correction_the_local_recheck_fails_is_not_used_and_the_checked_draft_goes_out(): void
+    {
+        $this->recheckFailsAfterEditor = true;
+        $post = $this->throughEditor(['decision' => 'corrected', 'hold_reason' => '', 'concerns' => [], 'search_requests' => [],
+            'edits' => [['type' => 'fact', 'field' => 'body', 'original' => 'Police confirmed point 1 about',
+                'replacement' => 'Officials said detail 1 of', 'source_index' => 0, 'quote' => 'detail 1 of the shooting', 'reason' => 'per the source']]]);
+        $this->assertSame('ready', $post->review_status, json_encode($post->fact_check));
+        $this->assertSame($this->article(), $post->body);
+        $this->assertStringContainsString('local re-check of the corrected draft failed', $post->research_package['openai_editor']['correction_not_used']);
+    }
+
+    public function test_a_story_is_reviewed_by_openai_only_once(): void
+    {
+        $post = $this->throughEditor(['decision' => 'approved', 'hold_reason' => '', 'concerns' => [], 'search_requests' => [], 'edits' => []]);
+        $this->assertSame(1, $this->editorCalls);
+        app(EditorialPipeline::class)->processDraft($post->refresh(), 2);
+        $this->assertSame(1, $this->editorCalls);
+        $this->assertSame(1, \App\Models\EditorReview::count());
+    }
+
     public function test_an_openai_hold_sends_the_article_to_manual_review(): void
     {
+        Setting::put('openai_editor_can_block', '1');
         $post = $this->throughEditor(['decision' => 'hold', 'hold_reason' => 'The sources disagree on where it happened.', 'concerns' => [], 'search_requests' => [], 'edits' => []]);
         $this->assertSame('manual_review', $post->review_status);
         $this->assertStringContainsString('OpenAI editor: The sources disagree', $post->research_package['hold_reason']);
@@ -635,6 +690,7 @@ class ResearchPipelineTest extends TestCase
 
     public function test_an_openai_concern_it_could_not_settle_goes_back_to_the_local_rewrite_never_to_publication(): void
     {
+        Setting::put('openai_editor_can_block', '1');
         $post = $this->throughEditor(['decision' => 'approved', 'hold_reason' => '', 'search_requests' => [], 'edits' => [],
             'concerns' => [['claim' => 'near Farragut Square', 'problem' => 'no source places it there']]]);
         $this->assertSame('needs_rewrite', $post->review_status);

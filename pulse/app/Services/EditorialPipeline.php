@@ -146,10 +146,16 @@ class EditorialPipeline
         // ── OPENAI EDITOR (optional, gpt-5.4; App\Services\OpenAiEditor) ──
         // Ollama stays the writer. The editor approves, corrects (each fact proven by a source quote), asks Laravel
         // for up to two SearXNG searches, or holds. If OpenAI can't review (no key, budget, outage, cooldown) the
-        // local result stands. A concern it raised but could not settle is never published past: it goes back to
-        // the local model as fact-check findings for one re-researched rewrite, then manual review.
+        // local result stands.
+        // 17 Dec 2026: the editor improves a story the local check passed; it does not stop it (unless the admin
+        // setting openai_editor_can_block is on). On 16 Dec, 11:24-15:00, every story it saw was held: a concern sent
+        // the passed draft back into a rewrite loop (#804 reviewed four times), and a correction triggered a full new
+        // local fact-check that found something else. Now: a correction is kept only if the local re-check passes,
+        // else the passed local draft is published; an unsettled concern is recorded for the editor, not a hold;
+        // one review per story.
+        $canBlock = \App\Support\EditorSettings::canBlock();
         try {
-            $review = \App\Support\EditorSettings::enabled() && $fc['verdict'] === 'ready'
+            $review = \App\Support\EditorSettings::enabled() && $fc['verdict'] === 'ready' && ($canBlock || ! self::alreadyReviewed($post))
                 ? app(OpenAiEditor::class)->review($ai, $post, $draft, $sources, $fc) : null;
         } catch (\Throwable $e) {
             // Whatever breaks inside the optional editor, the local pipeline carries on (Ollama stays primary).
@@ -158,17 +164,31 @@ class EditorialPipeline
         }
         if ($review !== null) {
             $post->forceFill(['research_package' => ['openai_editor' => $review['report']] + (array) $post->research_package]);
-            if ($review['outcome'] === 'held') {
+            if ($review['outcome'] === 'held' && $canBlock) {
                 return $this->holdForResearch($post, $ai, $braveBefore, 'OpenAI editor: ' . ($review['reason'] ?: $review['reason_code']), 'manual_review');
             }
-            if ($review['outcome'] === 'sent_back') {
+            if (in_array($review['outcome'], ['held', 'sent_back'], true) && ! $canBlock) {
+                // The local draft passed its check: it goes out as it would without OpenAI; the concern stays on the
+                // story (research_package.openai_editor) and in the monitor for an editor to look at.
+                \App\Support\EditorialLog::write("Editorial pipeline #{$post->id}: OpenAI editor {$review['outcome']} ({$review['reason_code']}); "
+                    . 'publishing the locally checked draft, concern recorded for the editor');
+            } elseif ($review['outcome'] === 'sent_back') {
                 $fc = OpenAiEditor::concernsAsFactCheck($fc, $review['concerns']);
                 \App\Support\EditorialLog::write("Editorial pipeline #{$post->id}: OpenAI editor concern sent back to the local model ({$review['reason_code']})");
             } elseif ($review['outcome'] === 'corrected') {
-                $draft = $review['draft'];
-                $sources = array_merge($sources, $review['added_sources']);   // sources a correction relies on
-                $fc = $this->checker->check($ai, $draft['headline'], $draft['body'], $sources, null, false, $package,
-                    (string) ($draft['excerpt'] ?? ''), (string) ($draft['social_text'] ?? ''));
+                $recheck = $this->checker->check($ai, $review['draft']['headline'], $review['draft']['body'], array_merge($sources, $review['added_sources']), null, false, $package,
+                    (string) ($review['draft']['excerpt'] ?? ''), (string) ($review['draft']['social_text'] ?? ''));
+                if ($recheck['verdict'] === 'ready' || $canBlock) {
+                    $draft = $review['draft'];
+                    $sources = array_merge($sources, $review['added_sources']);   // sources a correction relies on
+                    $fc = $recheck;
+                } else {
+                    // The local check passed the draft before; a new run on the corrected one did not. Publish the passed one.
+                    $top = collect($recheck['issues'] ?? [])->where('severity', 'critical')->pluck('problem')->take(1)->implode(' ');
+                    $post->forceFill(['research_package' => ['openai_editor' => $review['report'] + ['correction_not_used' => 'the local re-check of the corrected draft failed: ' . mb_substr($top ?: $recheck['verdict'], 0, 300)]]
+                        + (array) $post->research_package]);
+                    \App\Support\EditorialLog::write("Editorial pipeline #{$post->id}: OpenAI correction not used (local re-check {$recheck['verdict']}); publishing the locally checked draft");
+                }
             }
         }
 
@@ -648,6 +668,12 @@ EDITOR NOTE: " . $opts['note'] : ''),
         Log::info('Own words: ' . (count($edits) - count($dropped)) . ' of ' . count($copied) . " copied sentence(s) rewritten, {$left} left (re-check: {$again['verdict']}).");
 
         return $again['verdict'] === 'ready' ? [$trial, $again] : null;
+    }
+
+    /** Has OpenAI already reviewed this story (a review it actually answered, not a skip)? One paid review per story. */
+    public static function alreadyReviewed(Post $post): bool
+    {
+        return $post->exists && \App\Models\EditorReview::where('post_id', $post->id)->where('outcome', '!=', 'skipped')->exists();
     }
 
     /** The model's numbered rewrites as body style edits (an unchanged or empty rewrite is skipped). */

@@ -169,6 +169,15 @@ final class EditorSettings
         return self::bool('openai_editor_improvements', true);
     }
 
+    /**
+     * May the editor stop a story the local check passed (send it back for a rewrite, or hold it)? Off by default
+     * (17 Dec 2026): off, it only improves stories, and anything it could not settle is recorded for an editor.
+     */
+    public static function canBlock(): bool
+    {
+        return self::bool('openai_editor_can_block', false);
+    }
+
     public static function detailedLog(): bool
     {
         return self::bool('openai_editor_detailed_log', false);
