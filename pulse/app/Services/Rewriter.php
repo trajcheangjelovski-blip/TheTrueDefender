@@ -472,14 +472,15 @@ class Rewriter
                 : "- status: \"ready\". This story is confirmed by the outlets in the research: write the article from what they report, at whatever length the verified material supports. Never return an empty body.\n")
             . "- reporting_gaps: facts or conflicts an editor must resolve (also for a ready draft); otherwise [].\n"
             . ($v2 ? \App\Support\WriterV2::OUTPUT_RULES . "\nBODY:\n" : '')
-            . "- body: valid HTML using <p>, optional <h2> (zero to four, specific to this story), and discreet inline <a> links using exact research URLs only. Preserve useful existing attribution and links. Never add a source-list section.\n"
+            . "- body: valid HTML using <p>, one or two specific <h2> headings at natural topic changes in longer stories (none for brief updates), and discreet inline <a> links using exact research URLs only. Preserve useful existing attribution and links. Never add a source-list section.\n"
             . ($v2 ? '- headline (see above): ' . \App\Services\HeadlineGuard::TERM_RULE . "\n" : "- headline: accurate and specific, roughly 50–75 characters, no clickbait. " . \App\Services\HeadlineGuard::TERM_RULE . "\n"
             . "- excerpt: one or two sentences (under 300 characters) stating the most important fact.\n")
             . ($withTakeaways
                 ? "- takeaways: for an article of roughly 550+ words with several distinct developments, two to four short, specific bullets; for a short or single-event story, none. Never pad to a number.\n"
                 : '')
             . "- update_note: revision mode only — later developments (see task); otherwise \"\".\n"
-            . "- meta_title: up to 60 characters. meta_description: about 140–160 characters.\n"
+            . "- Use short, active sentences. The excerpt and lead should give different verified details. Use the central subject naturally in both the lead and search title.\n"
+            . "- meta_title: 30–60 characters. meta_description: one complete sentence, 120–160 characters, ending with punctuation.\n"
             . "- story_type: the structure you used.\n"
             . "- corrections: confirmed factual corrections, each with the finding number it fixes (revision mode only; otherwise empty).\n"
             . "- change_summary: one or two sentences on what you changed and why (revision/fix modes; otherwise \"\").\n"

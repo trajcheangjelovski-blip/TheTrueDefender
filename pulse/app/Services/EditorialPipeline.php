@@ -195,6 +195,11 @@ class EditorialPipeline
         if (filled($draft['social_text'] ?? null)) {
             $post->forceFill(['social_text' => $draft['social_text']]);
         }
+        if ($finalReview && \App\Support\EditorSettings::improvements()) {
+            $draft['meta_description'] = ReviewQuality::description($draft);
+            $draft['meta_title'] = \App\Support\MetaTitle::fit(
+                self::safeMeta((string) ($draft['meta_title'] ?? ''), $draft, $draft['headline']) ?: $draft['headline']);
+        }
         $post->forceFill([
             'title' => $draft['headline'] ?: $post->title,      // slug was set at ingest and does not change
             'excerpt' => $draft['excerpt'] ?: $post->excerpt,

@@ -167,6 +167,43 @@ class OpenAiEditorTest extends TestCase
         $this->assertSame($this->draft(), $r['draft']);
     }
 
+    public function test_quality_changes_use_the_existing_review_and_keep_the_sources(): void
+    {
+        $draft = $this->draft();
+        $draft['body'] = str_repeat('<p>' . str_repeat('The farm bill would extend crop insurance for farmers. ', 8) . '</p>', 7);
+        $reply = self::reply('approved');
+        $reply['subheadings'] = [['before_paragraph' => 3, 'text' => 'Crop insurance'],
+            ['before_paragraph' => 6, 'text' => 'Unconfirmed tax cuts']];
+        $this->replies = [$reply];
+        $r = $this->review($draft);
+        $this->assertCount(1, $this->calls);
+        $this->assertArrayHasKey('subheadings', $this->calls[0]['response_format']['json_schema']['schema']['properties']);
+        $this->assertSame('corrected', $r['outcome']);
+        $this->assertStringContainsString('<h2>Crop insurance</h2>', $r['draft']['body']);
+        $this->assertStringNotContainsString('tax cuts', $r['draft']['body']);
+        $this->assertSame($draft['body'], str_replace("<h2>Crop insurance</h2>\n", '', $r['draft']['body']));
+    }
+
+    public function test_867_dangling_description_and_stale_keyword_are_replaced_without_a_model(): void
+    {
+        $draft = ['headline' => 'Bolivia reopens the chapel after restoration',
+            'body' => '<p>The chapel restoration took more than seven months.</p>',
+            'excerpt' => 'The chapel restoration in Bolivia took more than seven months.',
+            'meta_description' => 'The grant paid for the work carried out in Bolivia to preserve'];
+        $this->assertNotEmpty(\App\Services\ReviewQuality::hints($draft));
+        $this->assertSame($draft['excerpt'], \App\Services\ReviewQuality::description($draft));
+        $draft['meta_description'] = str_repeat('unfinished ', 20);
+        $this->assertSame($draft['excerpt'], \App\Services\ReviewQuality::description($draft));
+        $post = new \App\Models\Post;
+        $post->forceFill(['body' => $draft['body'], 'title' => $draft['headline'],
+            'meta_title' => 'Chapel restoration in Bolivia is complete', 'focus_keyword' => 'Bolivia church']);
+        $kw = \App\Services\ReviewQuality::keyword($post);
+        $this->assertNotEmpty($kw);
+        $this->assertStringContainsStringIgnoringCase($kw, $post->body);
+        $this->assertStringContainsStringIgnoringCase($kw, $post->meta_title);
+        $this->assertCount(0, $this->calls);
+    }
+
     // 1
     public function test_01_an_accurate_article_is_approved_unchanged(): void
     {

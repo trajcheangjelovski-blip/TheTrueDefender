@@ -33,7 +33,7 @@ final class SourceEditor
     }
 
     /** The JSON schema of a reply. The follow-up review after research cannot ask for more research. */
-    public static function schema(bool $followUp = false): array
+    public static function schema(bool $followUp = false, bool $headings = false): array
     {
         $str = ['type' => 'string'];
         $edit = ['type' => $str + ['enum' => ['fact', 'style']], 'field' => $str + ['enum' => self::FIELDS], 'original' => $str,
@@ -50,6 +50,9 @@ final class SourceEditor
             'concerns' => ['type' => 'array', 'items' => $obj($concern)],
             'search_requests' => ['type' => 'array', 'items' => $obj($search)],
             'edits' => ['type' => 'array', 'items' => $obj($edit)],
+            ...($headings ? ['subheadings' => ['type' => 'array', 'items' => $obj([
+                'before_paragraph' => ['type' => 'integer'], 'text' => $str,
+            ])]] : []),
         ];
     }
 
@@ -418,16 +421,20 @@ word from that source that proves the replacement (a deletion of an unsupported 
 quote). Give every edit a short reason.
 If sources materially disagree, attribute each version or hold. Hold (decision "hold", with hold_reason) only
 when the central event is unsupported or credible sources conflict on it in a way attribution cannot fix.
-Give factual changes first. Keep reasons and evidence quotes brief. At most two optional style edits. Omit unchanged text and use empty lists when there is nothing to report.
+Give factual changes first. Keep reasons and evidence quotes brief. Use short replacements. Prioritize facts over polish. Omit unchanged text and use empty lists when there is nothing to report.
 
 PROMPT;
 
     private const STYLE = <<<'PROMPT'
-You may also make type "style" edits where they clearly improve the article: an accurate, engaging (never
-sensational) headline; a stronger opening; grammar and natural American English; clarity; repetition; robotic
-or filler phrasing; weak transitions; generic background; the search title, meta description and social text.
-A style edit adds no new fact, number, name or quotation (checked in code). Keep them few and targeted, except
-for copied wording (checklist item 4).
+After facts, copy-edit for a 9/10 newsroom standard. Do not grade the story. Use up to four targeted style edits
+besides copied wording. Lead with who did what, where and why it matters. Make the excerpt add a distinct detail.
+Split dense sentences, prefer active verbs, remove filler and repeated conclusions. Preserve every qualification,
+legal distinction, attribution, direct quote and link. Never add a fact, name, number or quotation through style.
+Search: use one specific subject phrase naturally in the first paragraph and meta_title (30–60 characters).
+Write a complete 120–160 character meta_description with the verified news, no teaser or cut-off ending.
+Replace the whole metadata value where needed. Keep dates and certainty consistent with the final article.
+If subheadings are requested, propose up to two at topic shifts, otherwise []. Use a neutral 2–6 word noun phrase
+copied from the next two paragraphs. Count <p> from 1, start at paragraph 3 or later, space by at least 3.
 
 PROMPT;
 

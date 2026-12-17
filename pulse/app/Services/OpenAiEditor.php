@@ -175,6 +175,7 @@ final class OpenAiEditor
 
         // approved / corrected
         if ($compact) {
+            unset($reply['subheadings']);
             $reply['edits'] = array_values(array_filter($reply['edits'], fn ($edit) => ($edit['type'] ?? '') === 'fact'));
         }
         [$edited, $concerns, $badFacts] = $this->applyReply($draft, $reply, $evidence, $compact ? $first : $model);
@@ -305,6 +306,14 @@ final class OpenAiEditor
             }
         }
 
+        if (EditorSettings::improvements() && ! empty($reply['subheadings']) && isset($edited['body'])) {
+            [$edited['body'], $headings] = ReviewQuality::headings($edited['body'], $reply['subheadings']);
+            foreach ($headings as $paragraph => $label) {
+                $this->rec['edits'][] = ['type' => 'style', 'field' => 'body', 'before' => '', 'after' => $label,
+                    'reason' => "Subheading before paragraph {$paragraph}", 'quote' => '', 'source' => null, 'by' => $model];
+            }
+        }
+
         return [$edited, $concerns, $badFacts];
     }
 
@@ -342,13 +351,19 @@ final class OpenAiEditor
     private function call(AiClient $ai, ?Post $post, string $stage, string $model, string $ledgerStage, array $draft, array $evidence, array $context, string $kind, array $options): array
     {
         $followUp = $kind !== 'first';
+        if ($kind !== 'compact' && EditorSettings::improvements()) {
+            $options['copy_desk'] = ReviewQuality::hints($draft);
+        }
         $input = SourceEditor::input($draft, $evidence, $context, $options);
         $system = SourceEditor::prompt($followUp, $kind !== 'compact' && EditorSettings::improvements(), $kind === 'second', $kind === 'compact');
         $limit = SourceEditor::MAX_INPUT_BYTES + ($followUp ? 14000 : 0);
         if (strlen($input) > $limit) {
             return [null, ['too_large', 'draft and sources exceed the ' . intdiv($limit, 1000) . ' KB limit']];
         }
-        $schema = SourceEditor::schema($followUp);
+        $headings = $kind !== 'compact' && EditorSettings::improvements()
+            && ! preg_match('~<h[23]\b~i', $draft['body'] ?? '')
+            && substr_count($draft['body'] ?? '', '<p') >= 6 && str_word_count(strip_tags($draft['body'] ?? '')) >= 350;
+        $schema = SourceEditor::schema($followUp, $headings);
         $worst = EditorBudget::worstCase($model, strlen($system . $input . json_encode($schema)), EditorSettings::maxTokens());
         if ($worst === null) {
             return [null, ['unpriced_model', "no known price for {$model}, so its cost cannot be limited"]];

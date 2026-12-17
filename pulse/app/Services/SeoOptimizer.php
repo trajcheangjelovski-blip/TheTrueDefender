@@ -25,9 +25,7 @@ class SeoOptimizer
     public function optimizePost(Post $post, bool $overwrite = false): array
     {
         if (OpenAiEditor::isFinal($post) && ! $overwrite) {
-            if (blank($post->focus_keyword)) {
-                $post->focus_keyword = SeoBooster::pickKeyword((string) $post->title, (string) $post->body);
-            }
+            $post->focus_keyword = ReviewQuality::keyword($post);
             $analysis = $this->analyzer->reviewedScore($post);
             $post->forceFill(['seo_score' => $analysis['score'], 'seo_analysis' => $analysis, 'seo_analyzed_at' => now()])->saveQuietly();
 
