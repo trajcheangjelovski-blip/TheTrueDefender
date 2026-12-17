@@ -25,6 +25,10 @@ class SeoOptimizer
     public function optimizePost(Post $post, bool $overwrite = false): array
     {
         if (OpenAiEditor::isFinal($post) && ! $overwrite) {
+            // Restore a source link only on an existing attribution. Never generate a link or call embeddings.
+            if (! str_contains((string) $post->body, '<a ')) {
+                $post->body = SourcePacket::linkAttributions((string) $post->body, (array) $post->sources);
+            }
             $post->focus_keyword = ReviewQuality::keyword($post);
             $analysis = $this->analyzer->reviewedScore($post);
             $post->forceFill(['seo_score' => $analysis['score'], 'seo_analysis' => $analysis, 'seo_analyzed_at' => now()])->saveQuietly();

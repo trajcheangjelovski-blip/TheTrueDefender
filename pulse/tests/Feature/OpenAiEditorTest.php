@@ -168,6 +168,19 @@ class OpenAiEditorTest extends TestCase
         $this->assertSame($this->draft(), $r['draft']);
     }
 
+    public function test_879_copy_must_preserve_the_strength_of_a_forecast(): void
+    {
+        $sentence = 'NOAA anticipates the potential for additional Kelvin waves throughout the winter.';
+        $draft = ['body' => "<p>{$sentence}</p>"];
+        $edit = ['type' => 'style', 'field' => 'body', 'original' => $sentence, 'reason' => 'clarity',
+            'replacement' => 'NOAA expects more Kelvin waves this winter.'];
+        $this->assertSame($draft, SourceEditor::apply($draft, [$edit], [], $dropped));
+        $this->assertSame('style edit removed a qualification', $dropped[0]);
+        $hints = \App\Services\ReviewQuality::hints(['body' => '<p>Forecasters warned of surf in California.</p><p>California faces more waves.</p>',
+            'excerpt' => 'Storms in California', 'headline' => 'Dangerous surf']);
+        $this->assertStringContainsString('Include California', implode(' ', $hints));
+    }
+
     public function test_872_an_authentic_but_irrelevant_quote_cannot_change_the_day_or_verdict(): void
     {
         $quote = 'The two-page digital disruption preparedness plan, issued by National Defence Minister David McGuinty';

@@ -173,6 +173,11 @@ final class SourceEditor
 
                     continue;
                 }
+                if (preg_match('~\b(?:potential|possible|possibly|possibility|chance|risk|could|may|might|alleged|reportedly|suspected)\b~i', $old, $qualification)
+                    && ! preg_match('~\b' . preg_quote($qualification[0], '~') . '\b~i', $new)) {
+                    $dropped[$i] = 'style edit removed a qualification';
+                    continue;
+                }
                 if ($field === 'body' && strtolower(trim((string) ($edit['reason'] ?? ''))) === 'readability'
                     && ! self::safeReadabilityEdit($old, $new)) {
                     $dropped[$i] = 'readability edit failed the clarity or preservation check';
@@ -374,7 +379,7 @@ final class SourceEditor
             || SeoAnalyzer::readingEase($new) <= SeoAnalyzer::readingEase($old)) {
             return false;
         }
-        $pattern = '~\d+(?:[.,]\d+)*%?|\b(?:no|not|never|may|might|could|would|should|will|must|allegedly|reportedly|alleged|said|according|denied|claimed|estimated|report|suspected|appears?|expected|convicted|charged|indicted|arrested|sentenced|acquitted|ruled|ordered|confirmed|million|billion|trillion|about|nearly|at least|up to)\b|n[’\x27]t\b~iu';
+        $pattern = '~\d+(?:[.,]\d+)*%?|\b(?:no|not|never|may|might|could|would|should|will|must|allegedly|reportedly|alleged|said|according|denied|claimed|estimated|potential|possible|possibly|possibility|chance|risk|report|suspected|appears?|expected|convicted|charged|indicted|arrested|sentenced|acquitted|ruled|ordered|confirmed|million|billion|trillion|about|nearly|at least|up to)\b|n[’\x27]t\b~iu';
         preg_match_all($pattern, mb_strtolower($old), $before);
         preg_match_all($pattern, mb_strtolower($new), $after);
 
@@ -499,7 +504,8 @@ sentences and keep all names, attribution, figures, conditions and legal terms. 
 Use an empty string only for conflicts with fact edits or unsafe rewrites. Never duplicate these in edits.
 For copy.search_title write a complete short headline (40–55 characters). For copy.search_description
 write a full sentence (130–150 characters) from the corrected lead. Do not repeat metadata in edits.
-Match the subject of search_title to the first paragraph using exact words where natural.
+Use the specific place or named subject from the first paragraph in search_title. Prefer that name over an acronym.
+Keep uncertainty words verbatim, including potential, possible, could and may. Do not strengthen forecasts.
 If subheadings are requested, propose up to two at topic shifts, otherwise []. Use a neutral 2–6 word noun phrase
 copied from the next two paragraphs. Count <p> from 1, start at paragraph 3 or later, space by at least 3.
 

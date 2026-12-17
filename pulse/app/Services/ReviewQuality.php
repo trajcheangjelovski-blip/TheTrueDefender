@@ -18,6 +18,17 @@ final class ReviewQuality
         $lead = html_entity_decode(strip_tags($m[1] ?? ''), ENT_QUOTES | ENT_HTML5);
         $phrase = SeoBooster::pickKeyword($title ?: ($draft['headline'] ?? ''), $body);
         $hints = [];
+        preg_match_all('~\b[A-Z][a-z]{3,}\b~u', $lead, $names);
+        foreach (array_unique($names[0]) as $name) {
+            if (in_array($name, ['This', 'That', 'After', 'Officials', 'Police', 'While', 'When', 'According', 'Before', 'With', 'Under', 'From', 'More', 'Some', 'Forecasters'], true)) {
+                continue;
+            }
+            $count = preg_match_all('~\b' . preg_quote($name, '~') . '\b~u', strip_tags($body));
+            if ($count >= 2 && str_contains($description . ' ' . ($draft['excerpt'] ?? ''), $name)) {
+                $hints[] = "Include {$name} in search_title if this names the story subject or location.";
+                break;
+            }
+        }
         if (! $phrase || mb_stripos($title, $phrase) === false || mb_stripos($lead, $phrase) === false) {
             $hints[] = 'Use the same precise subject in the search title and lead where natural.';
         }
