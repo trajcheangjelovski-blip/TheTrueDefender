@@ -14,7 +14,27 @@ use App\Services\SeoBooster;
  */
 class Publisher
 {
-    public static function publish(Post $post, ImageService $images, SeoBooster $booster): void
+    public static function publish(Post $post, ImageService $images, SeoBooster $booster): bool
+    {
+        // Scheduled promotion and the end of synthesis can both select the same draft.
+        $lock = \Illuminate\Support\Facades\Cache::lock("publish-post:{$post->id}", 3600);
+        if (! $lock->get()) {
+            return false;
+        }
+        try {
+            if (! Post::whereKey($post->id)->where('status', 'draft')
+                ->where('updated_at', $post->getRawOriginal('updated_at'))->exists()) {
+                return false;
+            }
+            self::publishDraft($post, $images, $booster);
+
+            return true;
+        } finally {
+            $lock->release();
+        }
+    }
+
+    private static function publishDraft(Post $post, ImageService $images, SeoBooster $booster): void
     {
         // AI-first image, matching the sources' ai_image preference; a blip just
         // leaves the category icon (posts:backfill-images heals it later).

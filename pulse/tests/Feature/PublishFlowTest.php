@@ -52,6 +52,22 @@ class PublishFlowTest extends TestCase
         return $post;
     }
 
+    public function test_866_concurrent_and_stale_publishers_cannot_publish_twice(): void
+    {
+        $post = $this->story(['research_package' => ['openai_editor' => ['final_review' => true]]]);
+        $copy = $post->fresh();
+        $images = \Mockery::mock(ImageService::class);
+        $images->shouldReceive('forPost')->once()->andReturn(null);
+        $booster = \Mockery::mock(SeoBooster::class);
+        $lock = \Illuminate\Support\Facades\Cache::lock("publish-post:{$post->id}", 60);
+        $this->assertTrue($lock->get());
+        $this->assertFalse(Publisher::publish($copy, $images, $booster));
+        $lock->release();
+        $this->assertTrue(Publisher::publish($post, $images, $booster));
+        $this->assertFalse(Publisher::publish($copy, $images, $booster));
+        $this->assertSame('published', $post->refresh()->status);
+    }
+
     public function test_a_checked_story_is_not_held_for_wording_and_is_published_with_a_note(): void
     {
         Setting::put('min_publish_words', '50');

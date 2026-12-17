@@ -160,7 +160,9 @@ class PostsPromoteQueued extends Command
             }
 
             // Image, status, search metadata — shared with the breaking fast lane.
-            \App\Support\Publisher::publish($post, $images, $booster);
+            if (! \App\Support\Publisher::publish($post, $images, $booster)) {
+                continue;
+            }
 
             $this->info("  promoted #{$post->id} {$why}  " . Str::limit($post->title, 50));
             \Illuminate\Support\Facades\Log::info("Promoted #{$post->id} {$why}: {$post->title}");

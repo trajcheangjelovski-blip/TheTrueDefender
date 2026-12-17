@@ -91,7 +91,9 @@ class BreakingPublisher
             return 'held: ' . implode('; ', array_values($final));
         }
 
-        Publisher::publish($post, $this->images, $this->booster);
+        if (! Publisher::publish($post, $this->images, $this->booster)) {
+            return 'draft changed or already being published';
+        }
         Log::info("Breaking fast lane published #{$post->id}: {$post->title}");
 
         return 'published';
