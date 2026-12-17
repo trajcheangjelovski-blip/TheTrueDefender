@@ -81,6 +81,36 @@ class SourceEditorTest extends TestCase
         $this->assertSame([0 => 'a style edit may not remove a link', 1 => 'did not uniquely match the draft'], $dropped);
     }
 
+    // 17 Dec 2026, #855: four "supported as written" fact edits (replacement = original) and a rewrite that kept the
+    // sentence's own link were counted as failed corrections and sent the story to a $0.05 second opinion.
+    public function test_an_edit_that_changes_nothing_is_skipped_not_dropped(): void
+    {
+        $body = '<p>Lutnick called the claims “completely false.”</p>';
+        $result = SourceEditor::apply(['body' => $body], [
+            ['type' => 'fact', 'field' => 'body', 'original' => 'Lutnick called the claims "completely false."', 'replacement' => 'Lutnick called the claims "completely false."',
+                'source_index' => 0, 'quote' => 'Supported as written'],
+        ], [['text' => 'Unrelated text.']], $dropped);
+        $this->assertSame([], $dropped);
+        $this->assertSame($body, $result['body']);
+    }
+
+    public function test_a_rewrite_quoting_html_that_keeps_its_own_link_applies(): void
+    {
+        $old = 'officials sounded alarms six months ago, a cable reviewed by <a href="https://www.cbsnews.com/x" target="_blank">CBS News</a> shows';
+        $result = SourceEditor::apply(['body' => "<p>State Department {$old}.</p>"], [
+            ['type' => 'fact', 'field' => 'body', 'original' => $old, 'replacement' => 'officials warned in June, a cable reviewed by <a href="https://www.cbsnews.com/x" target="_blank">CBS News</a> shows',
+                'source_index' => 0, 'quote' => 'officials warned in June'],
+        ], [['text' => 'State Department officials warned in June about smuggling.']], $dropped);
+        $this->assertSame([], $dropped);
+        $this->assertSame('<p>State Department officials warned in June, a cable reviewed by <a href="https://www.cbsnews.com/x" target="_blank">CBS News</a> shows.</p>', $result['body']);
+
+        SourceEditor::apply(['body' => "<p>State Department {$old}.</p>"], [
+            ['type' => 'fact', 'field' => 'body', 'original' => $old, 'replacement' => 'officials warned, per <a href="https://evil.example/">this</a>',
+                'source_index' => 0, 'quote' => 'officials warned in June'],
+        ], [['text' => 'State Department officials warned in June about smuggling.']], $dropped);
+        $this->assertSame([0 => 'a correction may not add a link'], $dropped);
+    }
+
     public function test_locate_finds_curly_quotes_and_rejects_half_a_link(): void
     {
         $this->assertNotNull(SourceEditor::locate('<p>It’s “done,” he said.</p>', 'It\'s "done," he said.'));

@@ -111,6 +111,24 @@ final class SourceEditor
 
                 continue;
             }
+            // 17 Dec 2026, #855: the editor sometimes quotes the HTML itself, link tags included, and keeps the same link
+            // in its rewrite. Work on the visible text (the link is put back around its words below); a link that is
+            // not already in the original is still refused.
+            if (preg_match('~<(?:/?(?:' . self::INLINE . ')\b)~i', $old . $new)) {
+                $urls = fn (string $s) => preg_match_all('~https?://[^\s"\'<>]+~i', $s, $m) ? array_unique($m[0]) : [];
+                if (array_diff($urls($new), $urls($old))) {
+                    $dropped[$i] = 'a correction may not add a link';
+
+                    continue;
+                }
+                $old = trim(html_entity_decode(strip_tags($old), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+                $new = trim(html_entity_decode(strip_tags($new), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+            }
+            // A "correction" that leaves the text as it is ("Supported as written by the source") is no correction:
+            // skipped, never counted as a failed one (#855: four of them sent the story to a $0.05 second opinion).
+            if (self::sameVisible($old, $new)) {
+                continue;
+            }
             // The editor quotes visible text. When it is not in the field literally (a link or <em> inside it, or
             // curly vs straight quotes), find the one span whose visible text it is (16 Dec 2026: #804, a correction
             // spanning "<a href=…>the New York Post</a>" was rejected twice, sending a correct fix to a second opinion).
@@ -198,6 +216,15 @@ final class SourceEditor
         }
 
         return $draft;
+    }
+
+    /** The same visible text: tags, entities, quote styles and spacing aside (case still counts). */
+    public static function sameVisible(string $a, string $b): bool
+    {
+        $norm = fn (string $s) => trim(preg_replace('/\s+/u', ' ', str_replace(['“', '”', '‘', '’'], ['"', '"', "'", "'"],
+            html_entity_decode(strip_tags($s), ENT_QUOTES | ENT_HTML5, 'UTF-8'))));
+
+        return $norm($a) === $norm($b);
     }
 
     /** Inline tags a correction may span; anything else (a paragraph or heading boundary) never. */
@@ -393,6 +420,8 @@ Required checks. Go through every item before deciding; each problem found is an
 3. Credit. If a source says its information comes from another outlet, agency or forecaster ("according to the FOX
    Forecast Center"), our text must credit that originator; replace "according to [the outlet that republished
    it]" with the originator (type fact, quoting the passage that names it).
+List only text that changes. Never list a sentence that is already correct or "supported as written": an edit whose
+replacement equals its original is wasted output.
 
 PROMPT;
 
