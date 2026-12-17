@@ -68,6 +68,7 @@ class ManageOpenAiEditor extends Page implements HasForms
             'openai_editor_fallback' => EditorSettings::fallback(),
             'openai_editor_improvements' => EditorSettings::improvements(),
             'openai_editor_can_block' => EditorSettings::canBlock(),
+            'openai_editor_local_recheck' => EditorSettings::localRecheck(),
             'openai_editor_detailed_log' => EditorSettings::detailedLog(),
             'openai_editor_reasoning' => EditorSettings::reasoning() ?? 'low',
             'openai_editor_first_reasoning' => EditorSettings::firstReasoning(),
@@ -159,6 +160,9 @@ class ManageOpenAiEditor extends Page implements HasForms
                         ->helperText('Off (recommended): OpenAI only improves articles the local check passed. A correction is used when the local re-check passes it; '
                             . 'a concern it cannot settle is recorded on the article and in the monitor, and the article is published as checked locally. '
                             . 'On: a concern sends the article back for a rewrite and can hold it for manual review.'),
+                    Toggle::make('openai_editor_local_recheck')->label('Re-check corrected articles with Ollama')
+                        ->helperText('Off (recommended): OpenAI\'s corrections are used as soon as code has matched each one to a source quote. '
+                            . 'On: Ollama fact-checks the corrected article again first (3-8 minutes more per corrected article).'),
                     Toggle::make('openai_editor_detailed_log')->label('Detailed editorial logging'),
                 ])->columns(2),
         ])->statePath('data');

@@ -178,6 +178,15 @@ final class EditorSettings
         return self::bool('openai_editor_can_block', false);
     }
 
+    /**
+     * Run a full local (Ollama) fact-check again on an OpenAI-corrected draft? Off by default (17 Dec 2026): it
+     * took 3-8 minutes per story, and each correction is already proven by a source quote in code.
+     */
+    public static function localRecheck(): bool
+    {
+        return self::bool('openai_editor_local_recheck', false);
+    }
+
     public static function detailedLog(): bool
     {
         return self::bool('openai_editor_detailed_log', false);

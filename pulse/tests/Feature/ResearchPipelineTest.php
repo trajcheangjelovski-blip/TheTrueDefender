@@ -94,6 +94,8 @@ class ResearchPipelineTest extends TestCase
 
     private int $editorCalls = 0;
 
+    private int $factChecks = 0;
+
     private array $cutRequests = [];
 
     /** Fake every AI stage; $research is the package, $responses per stage. Re-callable within a test. */
@@ -112,6 +114,9 @@ class ResearchPipelineTest extends TestCase
             $this->sent[$stage] = $request->data();
             if ($stage === 'openai_source_editor') {
                 $this->editorCalls++;
+            }
+            if ($stage === 'fact_check') {
+                $this->factChecks++;
             }
             if ($stage === 'fact_check' && $this->recheckFailsAfterEditor && isset($this->sent['openai_source_editor'])) {
                 return Http::response(['choices' => [['message' => ['content' => json_encode(['claims_checked' => 8,
@@ -659,8 +664,21 @@ class ResearchPipelineTest extends TestCase
         $this->assertEmpty($post->research_package['hold_reason'] ?? null);
     }
 
+    public function test_by_default_an_openai_correction_is_used_without_a_second_local_fact_check(): void
+    {
+        $this->recheckFailsAfterEditor = true;   // would fail, if it ran
+        $post = $this->throughEditor(['decision' => 'corrected', 'hold_reason' => '', 'concerns' => [], 'search_requests' => [],
+            'edits' => [['type' => 'fact', 'field' => 'body', 'original' => 'Police confirmed point 1 about',
+                'replacement' => 'Officials said detail 1 of', 'source_index' => 0, 'quote' => 'detail 1 of the shooting', 'reason' => 'per the source']]]);
+        $this->assertSame(1, $this->factChecks, 'only the check before OpenAI');
+        $this->assertSame('ready', $post->review_status, json_encode($post->fact_check));
+        $this->assertStringContainsString('<p>Officials said detail 1 of the shooting near Farragut Square', $post->body);
+        $this->assertTrue($post->fact_check['openai_corrected']);
+    }
+
     public function test_a_correction_the_local_recheck_fails_is_not_used_and_the_checked_draft_goes_out(): void
     {
+        Setting::put('openai_editor_local_recheck', '1');
         $this->recheckFailsAfterEditor = true;
         $post = $this->throughEditor(['decision' => 'corrected', 'hold_reason' => '', 'concerns' => [], 'search_requests' => [],
             'edits' => [['type' => 'fact', 'field' => 'body', 'original' => 'Police confirmed point 1 about',

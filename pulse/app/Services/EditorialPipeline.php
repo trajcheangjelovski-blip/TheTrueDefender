@@ -175,6 +175,14 @@ class EditorialPipeline
             } elseif ($review['outcome'] === 'sent_back') {
                 $fc = OpenAiEditor::concernsAsFactCheck($fc, $review['concerns']);
                 \App\Support\EditorialLog::write("Editorial pipeline #{$post->id}: OpenAI editor concern sent back to the local model ({$review['reason_code']})");
+            } elseif ($review['outcome'] === 'corrected' && ! $canBlock && ! \App\Support\EditorSettings::localRecheck()) {
+                // 17 Dec 2026: no second full local fact-check (3-8 minutes on Ollama per story). Code already proved
+                // each fact edit with a source quote and kept style edits from adding names, numbers or quotes
+                // (SourceEditor::apply); the draft before them passed the local check.
+                $draft = $review['draft'];
+                $sources = array_merge($sources, $review['added_sources']);
+                $fc = ['openai_corrected' => true] + $fc;
+                \App\Support\EditorialLog::write("Editorial pipeline #{$post->id}: OpenAI corrections applied (source-checked in code, no local re-check)");
             } elseif ($review['outcome'] === 'corrected') {
                 $recheck = $this->checker->check($ai, $review['draft']['headline'], $review['draft']['body'], array_merge($sources, $review['added_sources']), null, false, $package,
                     (string) ($review['draft']['excerpt'] ?? ''), (string) ($review['draft']['social_text'] ?? ''));
