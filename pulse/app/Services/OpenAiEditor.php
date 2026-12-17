@@ -26,11 +26,10 @@ use UnexpectedValueException;
  * first (EditorBudget) and settled after.
  *
  * Outcomes for the pipeline:
- *   approved / corrected  → the (corrected) draft goes on to the local fact-check again and the usual gates
- *   held                  → manual review (central claim unsupported, or credible sources conflict)
- *   sent_back             → OpenAI raised a concern it could not settle (research unavailable, budget, failed
- *                           second call, invalid correction...): never published as is; the concern goes back
- *                           to Ollama as fact-check findings for one re-researched rewrite (then manual review)
+ *   approved / corrected  → final draft goes to publication gates
+ *   held                  → manual review
+ *   sent_back             → historical database label for unresolved concerns. Keep independent edits.
+ *                           Explicit disputes go to a human, never to a local rewrite.
  *   skipped               → OpenAI could not review before raising any concern (off for this article, no key,
  *                           budget, cooldown, outage...): the local result stands, or a hold if the fallback
  *                           setting says so
@@ -257,11 +256,25 @@ final class OpenAiEditor
      */
     private function applyReply(array $draft, array $reply, array $evidence, string $model): array
     {
-        try {
-            $edited = SourceEditor::apply($draft, $reply['edits'], $evidence, $dropped, EditorSettings::improvements());
-        } catch (UnexpectedValueException $e) {
-            $edited = $draft;
-            $dropped = array_fill_keys(array_keys($reply['edits']), $e->getMessage());
+        // An overlap or empty field invalidates that field only. Keep independent changes.
+        $edited = $draft;
+        $dropped = $groups = [];
+        foreach (array_values($reply['edits']) as $i => $edit) {
+            $groups[(string) ($edit['field'] ?? '')][$i] = $edit;
+        }
+        foreach ($groups as $field => $group) {
+            try {
+                $result = SourceEditor::apply($draft, array_values($group), $evidence, $errors, EditorSettings::improvements());
+                if (isset($result[$field])) {
+                    $edited[$field] = $result[$field];
+                }
+                $indices = array_keys($group);
+                foreach ($errors as $index => $why) {
+                    $dropped[$indices[$index]] = $why;
+                }
+            } catch (UnexpectedValueException $e) {
+                $dropped += array_fill_keys(array_keys($group), $e->getMessage());
+            }
         }
         $concerns = array_values(array_filter($reply['concerns'], fn ($c) => trim((string) ($c['claim'] ?? '')) !== ''));
         $badFacts = false;
@@ -273,9 +286,9 @@ final class OpenAiEditor
                 $this->rec['dropped'][] = $row + ['why' => $dropped[$i]];
                 if ($row['type'] === 'fact') {
                     $badFacts = true;
-                    $concerns[] = ['claim' => $row['before'], 'problem' => "The editor's correction (\"{$row['after']}\") could not be verified: {$dropped[$i]}. " . $row['reason']];
+                    $concerns[] = ['validation_failure' => true, 'field' => $row['field'], 'claim' => $row['before'], 'problem' => "The editor's correction (\"{$row['after']}\") could not be verified: {$dropped[$i]}. " . $row['reason']];
                 }
-            } else {
+            } elseif (! SourceEditor::sameVisible((string) ($e['original'] ?? ''), (string) ($e['replacement'] ?? ''))) {
                 $this->rec['edits'][] = $row;
             }
         }
@@ -313,21 +326,6 @@ final class OpenAiEditor
         return array_map(fn ($s) => ['text' => EditorResearch::passages((string) $s['text'], $about, $each)] + $s, $evidence);
     }
 
-    /** Turn unresolved concerns into fact-check findings, so the existing rewrite loop re-researches them with Ollama. */
-    public static function concernsAsFactCheck(array $fc, array $concerns): array
-    {
-        $issues = (array) ($fc['issues'] ?? []);
-        foreach ($concerns as $c) {
-            $issues[] = ['severity' => 'critical', 'claim' => mb_substr((string) ($c['claim'] ?? ''), 0, 300),
-                'problem' => 'OpenAI editor: ' . mb_substr((string) ($c['problem'] ?? ''), 0, 500),
-                'fix' => 'Re-check this claim against the sources (search for current reporting); correct it, attribute it, or remove it if no source confirms it.',
-                'source' => 'openai_editor'];
-        }
-
-        return ['verdict' => 'needs_rewrite', 'issues' => $issues, 'critical' => count(array_filter($issues, fn ($i) => ($i['severity'] ?? '') === 'critical')),
-            'openai_concerns' => count($concerns)] + $fc;
-    }
-
     /** @return array{0:?array,1:array{0:string,1:string}} [reply, [reason_code, reason]] */
     private function call(AiClient $ai, ?Post $post, string $stage, string $model, string $ledgerStage, array $draft, array $evidence, array $context, string $kind, array $options): array
     {
@@ -359,7 +357,7 @@ final class OpenAiEditor
         $this->rec['calls']++;
         $last = $ai->lastCall;
         match ($ai->lastOutcome) {
-            'ok', 'truncated', 'unparseable' => EditorBudget::settle($reservation, (float) ($last['priced'] ?? false ? $last['usd'] : $worst),
+            'ok', 'truncated', 'unparseable' => EditorBudget::settle($reservation, (float) (!empty($last['priced']) && !empty($last['prompt_tokens']) && !empty($last['completion_tokens']) ? $last['usd'] : $worst),
                 (int) ($last['prompt_tokens'] ?? 0), (int) ($last['completion_tokens'] ?? 0), $last['model'] ?? $model),
             'no_response' => EditorBudget::settleAtReservation($reservation, (string) $ai->lastError()),
             default => EditorBudget::release($reservation, (string) $ai->lastError()),
@@ -394,6 +392,35 @@ final class OpenAiEditor
         Cache::put(self::COOLDOWN_KEY, ['until' => now()->addMinutes($minutes)->toIso8601String(), 'why' => mb_substr($why, 0, 200)], now()->addMinutes($minutes));
     }
 
+    public static function isFinal(Post $post): bool
+    {
+        return (bool) ($post->research_package['openai_editor']['final_review'] ?? false);
+    }
+
+    /** Formatting failures alone do not veto independent edits. Explicit disputes go to a human. */
+    public static function manualReason(array $review): ?string
+    {
+        if ($review['outcome'] === 'held') {
+            return $review['reason'] ?: $review['reason_code'];
+        }
+        if ($review['outcome'] === 'sent_back') {
+            foreach ($review['concerns'] as $concern) {
+                if (empty($concern['validation_failure']) || in_array($concern['field'] ?? '', ['headline', 'excerpt'], true)) {
+                    return ($concern['problem'] ?? '') ?: 'Unresolved factual concern';
+                }
+            }
+        }
+        // #861: do not silently rewrite a quotation or guess a prosecutor's jurisdiction.
+        foreach (SourceEditor::FIELDS as $field) {
+            $text = html_entity_decode(strip_tags((string) ($review['draft'][$field] ?? '')), ENT_QUOTES | ENT_HTML5);
+            if (preg_match('/\bU\.?\s*S\.?\s+District\s+Attorney\b/i', $text)) {
+                return 'Check federal prosecutor title in ' . $field;
+            }
+        }
+
+        return null;
+    }
+
     private function finishSkip(array $draft, string $code, string $reason, bool $save): array
     {
         // Before any concern: the configured fallback decides (default: the local result stands).
@@ -419,7 +446,8 @@ final class OpenAiEditor
         $this->rec['duration_ms'] = (int) round((microtime(true) - $this->started) * 1000);
         $this->rec['usd'] = round($this->rec['usd'], 5);
         $this->rec['second_opinion'] = $this->rec['second_opinion'] ? mb_substr($this->rec['second_opinion'], 0, 400) : null;
-        $this->rec['corrected'] ??= null;
+        $this->rec['corrected'] ??= in_array($outcome, ['sent_back', 'held'], true)
+            ? Arr::only($draft, SourceEditor::FIELDS) : null;
         $review = null;
         if ($save) {
             try {

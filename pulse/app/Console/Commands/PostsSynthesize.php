@@ -91,7 +91,7 @@ class PostsSynthesize extends Command
     {
         return Post::where('status', 'draft')->whereNotNull('queued_at')->where('review_status', 'ready')
             ->orderByDesc('editorial_score')->limit(20)->get()
-            ->first(fn ($p) => empty($p->research_package['rescue'])
+            ->first(fn ($p) => ! \App\Services\OpenAiEditor::isFinal($p) && empty($p->research_package['rescue'])
                 && \App\Services\EditorialPipeline::rescuable(\App\Support\PublishGate::failures($p, $p->is_breaking ? \App\Services\BreakingPublisher::minSources() : null)));
     }
 

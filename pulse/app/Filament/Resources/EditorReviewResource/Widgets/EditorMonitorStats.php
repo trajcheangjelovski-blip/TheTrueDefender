@@ -53,7 +53,7 @@ class EditorMonitorStats extends StatsOverviewWidget
             Stat::make('Average per reviewed article', sprintf('$%.4f', $avg))
                 ->description("{$reviewed} articles reviewed · {$researched} needed research"),
             Stat::make('Outcomes', ($by['approved'] ?? 0) . ' approved · ' . ($by['corrected'] ?? 0) . ' corrected')
-                ->description(($by['sent_back'] ?? 0) . ' sent back to Ollama · ' . ($by['held'] ?? 0) . ' held · ' . ($by['skipped'] ?? 0) . ' skipped'),
+                ->description(($by['sent_back'] ?? 0) . ' with unresolved concerns · ' . ($by['held'] ?? 0) . ' held · ' . ($by['skipped'] ?? 0) . ' skipped'),
             Stat::make('Tokens this month', number_format($tokensIn) . ' in / ' . number_format($tokensOut) . ' out')
                 ->description($published ? round(100 * $publishedReviewed / $published) . "% of {$published} published articles reviewed" : 'no articles published yet this month'),
         ];

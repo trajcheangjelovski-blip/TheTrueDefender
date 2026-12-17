@@ -27,6 +27,7 @@ class Publisher
             }
         }
 
+        $finalReview = \App\Services\OpenAiEditor::isFinal($post);
         // Headline and social post checked against the finished article before they go out (HeadlineGuard; 8 Dec,
         // #172 "performance reviews" for "performance improvement periods"). Never holds the story.
         if (blank($post->published_at)) {
@@ -36,7 +37,9 @@ class Publisher
                     $post->social_text = null;
                     app(\App\Services\SocialCaptionService::class)->for($post);
                 }
-                app(\App\Services\HeadlineGuard::class)->review($post, ['title', 'social_text']);
+                if (! $finalReview) {
+                    app(\App\Services\HeadlineGuard::class)->review($post, ['title', 'social_text']);
+                }
             } catch (\Throwable $e) {
                 \Illuminate\Support\Facades\Log::warning("Headline check #{$post->id} failed: " . $e->getMessage());
             }
@@ -72,6 +75,10 @@ class Publisher
             $package['wording_notes'] = ['at' => now()->toIso8601String(), 'rules' => $notes];
             $post->forceFill(['research_package' => $package])->saveQuietly();
             EditorialLog::write("Published #{$post->id} with wording for an editor to polish (" . implode(', ', array_keys($notes)) . ") — {$post->title}");
+        }
+
+        if ($finalReview) {
+            return; // Preserve reviewed metadata and body.
         }
 
         // Search metadata (meta title/description/keyword — never the body).

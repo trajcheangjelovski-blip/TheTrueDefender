@@ -45,6 +45,9 @@ class EditorialPipeline
      */
     public function processDraft(Post $post, int $minSources): ?string
     {
+        if (OpenAiEditor::isFinal($post)) {
+            return $post->review_status === 'ready' ? null : 'OpenAI final review requires an editor';
+        }
         $sources = $this->gatherSources($post, max(0, (int) Setting::get('max_sources_per_post', 4)));
         // One source is enough when the story's own report is official or from an established
         // outlet (SourcePolicy, 7 Dec): it is then written with attribution. Others need $minSources.
@@ -147,57 +150,36 @@ class EditorialPipeline
         // Ollama stays the writer. The editor approves, corrects (each fact proven by a source quote), asks Laravel
         // for up to two SearXNG searches, or holds. If OpenAI can't review (no key, budget, outage, cooldown) the
         // local result stands.
-        // 17 Dec 2026: the editor improves a story the local check passed; it does not stop it (unless the admin
-        // setting openai_editor_can_block is on). On 16 Dec, 11:24-15:00, every story it saw was held: a concern sent
-        // the passed draft back into a rewrite loop (#804 reviewed four times), and a correction triggered a full new
-        // local fact-check that found something else. Now: a correction is kept only if the local re-check passes,
-        // else the passed local draft is published; an unsettled concern is recorded for the editor, not a hold;
-        // one review per story.
-        $canBlock = \App\Support\EditorSettings::canBlock();
+        // OpenAI is the final reviewer. Never feed its decision into local rewrite or expansion.
+        $review = null;
         try {
-            $review = \App\Support\EditorSettings::enabled() && $fc['verdict'] === 'ready' && ($canBlock || ! self::alreadyReviewed($post))
+            $review = \App\Support\EditorSettings::enabled() && $fc['verdict'] === 'ready' && ! self::alreadyReviewed($post)
                 ? app(OpenAiEditor::class)->review($ai, $post, $draft, $sources, $fc) : null;
         } catch (\Throwable $e) {
             // Whatever breaks inside the optional editor, the local pipeline carries on (Ollama stays primary).
             $review = null;
             \App\Support\EditorialLog::write("Editorial pipeline #{$post->id}: OpenAI editor error, continuing locally — " . \Illuminate\Support\Str::limit($e->getMessage(), 200));
         }
+        $finalReview = $review !== null && $review['outcome'] !== 'skipped';
+        $manualReason = null;
         if ($review !== null) {
-            $post->forceFill(['research_package' => ['openai_editor' => $review['report']] + (array) $post->research_package]);
-            if ($review['outcome'] === 'held' && $canBlock) {
-                return $this->holdForResearch($post, $ai, $braveBefore, 'OpenAI editor: ' . ($review['reason'] ?: $review['reason_code']), 'manual_review');
-            }
-            if (in_array($review['outcome'], ['held', 'sent_back'], true) && ! $canBlock) {
-                // The local draft passed its check: it goes out as it would without OpenAI; the concern stays on the
-                // story (research_package.openai_editor) and in the monitor for an editor to look at.
-                \App\Support\EditorialLog::write("Editorial pipeline #{$post->id}: OpenAI editor {$review['outcome']} ({$review['reason_code']}); "
-                    . 'publishing the locally checked draft, concern recorded for the editor');
-            } elseif ($review['outcome'] === 'sent_back') {
-                $fc = OpenAiEditor::concernsAsFactCheck($fc, $review['concerns']);
-                \App\Support\EditorialLog::write("Editorial pipeline #{$post->id}: OpenAI editor concern sent back to the local model ({$review['reason_code']})");
-            } elseif ($review['outcome'] === 'corrected' && ! $canBlock && ! \App\Support\EditorSettings::localRecheck()) {
-                // 17 Dec 2026: no second full local fact-check (3-8 minutes on Ollama per story). Code already proved
-                // each fact edit with a source quote and kept style edits from adding names, numbers or quotes
-                // (SourceEditor::apply); the draft before them passed the local check.
+            $report = $review['report'];
+            $report['final_review'] = $finalReview;
+            $report['applied_fields'] = [];
+            if ($finalReview) {
+                $manualReason = OpenAiEditor::manualReason($review);
+                $report['applied_fields'] = array_values(array_filter(SourceEditor::FIELDS,
+                    fn ($field) => ($draft[$field] ?? null) !== ($review['draft'][$field] ?? null)));
                 $draft = $review['draft'];
                 $sources = array_merge($sources, $review['added_sources']);
-                $fc = ['openai_corrected' => true] + $fc;
-                \App\Support\EditorialLog::write("Editorial pipeline #{$post->id}: OpenAI corrections applied (source-checked in code, no local re-check)");
-            } elseif ($review['outcome'] === 'corrected') {
-                $recheck = $this->checker->check($ai, $review['draft']['headline'], $review['draft']['body'], array_merge($sources, $review['added_sources']), null, false, $package,
-                    (string) ($review['draft']['excerpt'] ?? ''), (string) ($review['draft']['social_text'] ?? ''));
-                if ($recheck['verdict'] === 'ready' || $canBlock) {
-                    $draft = $review['draft'];
-                    $sources = array_merge($sources, $review['added_sources']);   // sources a correction relies on
-                    $fc = $recheck;
-                } else {
-                    // The local check passed the draft before; a new run on the corrected one did not. Publish the passed one.
-                    $top = collect($recheck['issues'] ?? [])->where('severity', 'critical')->pluck('problem')->take(1)->implode(' ');
-                    $post->forceFill(['research_package' => ['openai_editor' => $review['report'] + ['correction_not_used' => 'the local re-check of the corrected draft failed: ' . mb_substr($top ?: $recheck['verdict'], 0, 300)]]
-                        + (array) $post->research_package]);
-                    \App\Support\EditorialLog::write("Editorial pipeline #{$post->id}: OpenAI correction not used (local re-check {$recheck['verdict']}); publishing the locally checked draft");
+                if ($report['applied_fields']) {
+                    $fc['openai_corrected'] = true;
                 }
+                $report['manual_reason'] = $manualReason;
+                $action = $manualReason ? 'manual review' : 'continue to publication gates';
+                \App\Support\EditorialLog::write("Editorial pipeline #{$post->id}: OpenAI {$review['outcome']} ({$review['reason_code']}), {$action}, no local re-check. Applied fields: " . implode(', ', $report['applied_fields']));
             }
+            $post->forceFill(['research_package' => ['openai_editor' => $report] + (array) $post->research_package]);
         }
 
         $finalBody = \App\Support\SourcePolicy::nameOutlet($draft['body'], $verification);
@@ -223,11 +205,14 @@ class EditorialPipeline
             'story_type' => $draft['story_type'],
             'policy_version' => EditorialPolicy::version(),
             'fact_check' => $fc,
-            'review_status' => $fc['verdict'],
+            'review_status' => $manualReason ? 'manual_review' : $fc['verdict'],
             'ai_usage' => $ai->usage() + ['brave_requests' => WebResearcher::$requests - $braveBefore],
             'web_researched_at' => now(),
         ])->save();
 
+        if ($manualReason) {
+            return $this->holdForResearch($post, $ai, $braveBefore, 'OpenAI editor: ' . $manualReason, 'manual_review');
+        }
         try {
             $this->seo->optimizePost($post);
         } catch (\Throwable) {
@@ -255,7 +240,7 @@ class EditorialPipeline
         // from the story's own verified sources, re-checked; the longer version is
         // kept only if it is "ready" AND long enough.
         $floor = PublishGate::minWords($post->story_type, (bool) $post->is_breaking);
-        if ($fc['verdict'] === 'ready' && str_word_count(strip_tags((string) $post->body)) < $floor
+        if (! $finalReview && $fc['verdict'] === 'ready' && str_word_count(strip_tags((string) $post->body)) < $floor
             && \Illuminate\Support\Facades\Cache::add(self::expandFlag($post), 1, now()->addHours(6))) {
             $why = $this->expandToLength($post->refresh(), $floor);
             \App\Support\EditorialLog::write("Editorial pipeline #{$post->id}: " . ($why ?? 'expanded to length and re-checked'));
@@ -882,6 +867,9 @@ EDITOR NOTE: " . $opts['note'] : ''),
      */
     public function rescue(Post $post): ?string
     {
+        if (OpenAiEditor::isFinal($post)) {
+            return 'OpenAI final review complete';
+        }
         $min = $post->is_breaking ? BreakingPublisher::minSources() : null;   // the same rule posts:promote-queued uses
         $fails = PublishGate::failures($post, $min);
         if (! empty($post->research_package['rescue'])) {
@@ -1062,6 +1050,9 @@ EDITOR NOTE: " . $opts['note'] : ''),
      */
     public function expandToLength(Post $post, int $minWords): ?string
     {
+        if (OpenAiEditor::isFinal($post)) {
+            return 'OpenAI final review complete';
+        }
         $sources = $this->recordedSources($post);
         if (! $sources) {
             return 'expand pass: no readable source text recorded on the story';

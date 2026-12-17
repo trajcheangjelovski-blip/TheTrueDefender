@@ -63,7 +63,7 @@ class BreakingPublisher
 
         // Verified but too short: ONE expand pass from the story's own verified
         // sources, re-checked; it goes live on the next check only if it clears.
-        if ($fails && array_keys($fails) === ['thin'] && $post->review_status === 'ready'
+        if (! OpenAiEditor::isFinal($post) && $fails && array_keys($fails) === ['thin'] && $post->review_status === 'ready'
             && Cache::add(EditorialPipeline::expandFlag($post), 1, now()->addHours(6))) {
             $why = $this->pipeline->expandToLength($post, PublishGate::minWords($post->story_type, (bool) $post->is_breaking));
             Log::info("Breaking fast lane #{$post->id}: " . ($why ?? 'expanded and re-checked'));
@@ -76,7 +76,7 @@ class BreakingPublisher
             // headline, repeated sentence, stock heading) — a breaking story should
             // not be lost to a wording slip.
             $wording = array_intersect(array_keys($fails), ['headline-echo', 'repeated-sentence', 'reused-sentence', 'generic-heading']);
-            if ($wording && count($wording) === count($fails) && Cache::add("breaking-rewrite:{$post->id}", 1, 3600)) {
+            if (! OpenAiEditor::isFinal($post) && $wording && count($wording) === count($fails) && Cache::add("breaking-rewrite:{$post->id}", 1, 3600)) {
                 $post->forceFill(['web_researched_at' => null])->saveQuietly();
 
                 return $this->attempt($post->refresh());

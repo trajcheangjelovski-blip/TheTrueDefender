@@ -38,7 +38,12 @@ class SeoBooster
         // opening paragraph where possible). A headline phrase the text never uses ("space-based
         // weapon" when the article says "space weapon") failed three checks on every post.
         $keyword = self::pickKeyword((string) $post->title, (string) $post->body);
-        $seoData = $this->generate($post, (string) $key, $keyword);
+        // Background SEO runs must not overwrite the final editor's metadata.
+        $finalReview = OpenAiEditor::isFinal($post);
+        $seoData = $finalReview ? null : $this->generate($post, (string) $key, $keyword);
+        if ($finalReview && $keyword && blank($post->focus_keyword)) {
+            $post->forceFill(['focus_keyword' => $keyword])->saveQuietly();
+        }
         if ($seoData) {
             if ($keyword) {
                 $seoData['focus_keyword'] = $keyword;   // the AI may not swap in a phrase the article never uses
@@ -48,7 +53,7 @@ class SeoBooster
 
         // 2-3 short subheadings for a long article without any (no sentence is changed).
         try {
-            if ($body = $this->withSubheadings($post)) {
+            if (! $finalReview && ($body = $this->withSubheadings($post))) {
                 $post->forceFill(['body' => $body])->saveQuietly();
             }
         } catch (\Throwable $e) {

@@ -67,8 +67,6 @@ class ManageOpenAiEditor extends Page implements HasForms
             'openai_editor_priority_mode' => EditorSettings::priorityMode(),
             'openai_editor_fallback' => EditorSettings::fallback(),
             'openai_editor_improvements' => EditorSettings::improvements(),
-            'openai_editor_can_block' => EditorSettings::canBlock(),
-            'openai_editor_local_recheck' => EditorSettings::localRecheck(),
             'openai_editor_detailed_log' => EditorSettings::detailedLog(),
             'openai_editor_reasoning' => EditorSettings::reasoning() ?? 'low',
             'openai_editor_first_reasoning' => EditorSettings::firstReasoning(),
@@ -117,8 +115,8 @@ class ManageOpenAiEditor extends Page implements HasForms
             Section::make('Budget')
                 ->schema([
                     TextInput::make('openai_editor_monthly_usd')->label('Monthly spending limit (USD)')
-                        ->numeric()->minValue(0)->maxValue(1000)->step('0.5')->required()
-                        ->helperText('Hard limit: every call reserves its worst case first, so the month never goes over. Never raised automatically.'),
+                        ->numeric()->minValue(0)->maxValue(EditorSettings::MAX_MONTHLY_USD)->step('0.5')->required()
+                        ->helperText('Maximum $17 USD per UTC month. Calls reserve budget before sending. You can set a lower limit.'),
                     Placeholder::make('spend')->label('This month')
                         ->content(fn () => sprintf('$%.2f spent · $%.2f reserved for calls in progress · $%.2f remaining of $%.2f',
                             EditorBudget::charged(), max(0, EditorBudget::spent() - EditorBudget::charged()), EditorBudget::remaining(), EditorBudget::limit())),
@@ -156,13 +154,6 @@ class ManageOpenAiEditor extends Page implements HasForms
                         ->helperText(fn () => ($c = Cache::get(OpenAiEditor::COOLDOWN_KEY)) ? 'Paused now until ' . $c['until'] . ' (' . $c['why'] . ')' : 'Not paused. Resumes automatically after the pause or at the monthly reset.'),
                     Toggle::make('openai_editor_improvements')->label('Allow targeted writing improvements')
                         ->helperText('Headline, opening, grammar, clarity, SEO and social text. They may not add facts, numbers, names or quotes (checked in code).'),
-                    Toggle::make('openai_editor_can_block')->label('Let OpenAI stop articles')
-                        ->helperText('Off (recommended): OpenAI only improves articles the local check passed. A correction is used when the local re-check passes it; '
-                            . 'a concern it cannot settle is recorded on the article and in the monitor, and the article is published as checked locally. '
-                            . 'On: a concern sends the article back for a rewrite and can hold it for manual review.'),
-                    Toggle::make('openai_editor_local_recheck')->label('Re-check corrected articles with Ollama')
-                        ->helperText('Off (recommended): OpenAI\'s corrections are used as soon as code has matched each one to a source quote. '
-                            . 'On: Ollama fact-checks the corrected article again first (3-8 minutes more per corrected article).'),
                     Toggle::make('openai_editor_detailed_log')->label('Detailed editorial logging'),
                 ])->columns(2),
         ])->statePath('data');

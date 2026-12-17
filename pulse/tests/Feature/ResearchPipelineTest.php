@@ -633,7 +633,7 @@ class ResearchPipelineTest extends TestCase
         $this->assertSame('skipped', \App\Models\EditorReview::sole()->outcome);   // recorded for the monitor
     }
 
-    public function test_an_openai_correction_backed_by_a_source_is_applied_and_checked_again(): void
+    public function test_an_openai_correction_backed_by_a_source_is_applied_after_the_local_check(): void
     {
         $post = $this->throughEditor(['decision' => 'corrected', 'hold_reason' => '', 'concerns' => [], 'search_requests' => [],
             'edits' => [['type' => 'fact', 'field' => 'body', 'original' => 'Police confirmed point 1 about',
@@ -643,25 +643,15 @@ class ResearchPipelineTest extends TestCase
         $this->assertSame('ready', $post->review_status);
     }
 
-    // 17 Dec 2026: with OpenAI on, nothing was published for 3.5 hours (16 Dec 11:24-15:00). By default the editor
-    // now improves a story the local check passed and never stops it.
-    public function test_by_default_an_unsettled_openai_concern_is_recorded_and_the_checked_draft_goes_out(): void
+    public function test_explicit_unresolved_claim_goes_to_manual_review(): void
     {
         $post = $this->throughEditor(['decision' => 'approved', 'hold_reason' => '', 'search_requests' => [], 'edits' => [],
             'concerns' => [['claim' => 'near Farragut Square', 'problem' => 'no source places it there']]]);
-        $this->assertSame('ready', $post->review_status, json_encode($post->fact_check));
+        $this->assertSame('manual_review', $post->review_status);
         $this->assertSame('sent_back', $post->research_package['openai_editor']['outcome']);
         $this->assertStringContainsString('no source places it there', json_encode($post->research_package['openai_editor']));
         $this->assertSame($this->article(), $post->body);
         $this->assertNull(collect($post->fact_check['issues'] ?? [])->firstWhere('source', 'openai_editor'));
-    }
-
-    public function test_by_default_an_openai_hold_does_not_stop_the_checked_draft(): void
-    {
-        $post = $this->throughEditor(['decision' => 'hold', 'hold_reason' => 'The sources disagree on where it happened.', 'concerns' => [], 'search_requests' => [], 'edits' => []]);
-        $this->assertSame('ready', $post->review_status);
-        $this->assertSame('held', $post->research_package['openai_editor']['outcome']);
-        $this->assertEmpty($post->research_package['hold_reason'] ?? null);
     }
 
     public function test_by_default_an_openai_correction_is_used_without_a_second_local_fact_check(): void
@@ -676,7 +666,7 @@ class ResearchPipelineTest extends TestCase
         $this->assertTrue($post->fact_check['openai_corrected']);
     }
 
-    public function test_a_correction_the_local_recheck_fails_is_not_used_and_the_checked_draft_goes_out(): void
+    public function test_legacy_recheck_toggle_cannot_trigger_a_second_check(): void
     {
         Setting::put('openai_editor_local_recheck', '1');
         $this->recheckFailsAfterEditor = true;
@@ -684,8 +674,25 @@ class ResearchPipelineTest extends TestCase
             'edits' => [['type' => 'fact', 'field' => 'body', 'original' => 'Police confirmed point 1 about',
                 'replacement' => 'Officials said detail 1 of', 'source_index' => 0, 'quote' => 'detail 1 of the shooting', 'reason' => 'per the source']]]);
         $this->assertSame('ready', $post->review_status, json_encode($post->fact_check));
-        $this->assertSame($this->article(), $post->body);
-        $this->assertStringContainsString('local re-check of the corrected draft failed', $post->research_package['openai_editor']['correction_not_used']);
+        $this->assertSame(1, $this->factChecks);
+        $this->assertStringContainsString('Officials said detail 1 of', $post->body);
+    }
+
+    public function test_856_failed_quote_does_not_discard_an_independent_valid_change(): void
+    {
+        $post = $this->throughEditor(['decision' => 'corrected', 'hold_reason' => '', 'concerns' => [], 'search_requests' => [],
+            'edits' => [
+                ['type' => 'fact', 'field' => 'body', 'original' => 'Police confirmed point 1 about',
+                    'replacement' => 'Officials said detail 1 of', 'source_index' => 0, 'quote' => 'detail 1 of the shooting', 'reason' => 'source'],
+                ['type' => 'fact', 'field' => 'body', 'original' => 'Police confirmed point 2 about',
+                    'replacement' => 'Invalid edit', 'source_index' => 0, 'quote' => 'no such quote anywhere', 'reason' => 'unsupported'],
+            ]]);
+        $this->assertSame('ready', $post->review_status);
+        $this->assertSame('sent_back', $post->research_package['openai_editor']['outcome']);
+        $this->assertSame(['body'], $post->research_package['openai_editor']['applied_fields']);
+        $this->assertStringContainsString('Officials said detail 1 of', $post->body);
+        $this->assertStringNotContainsString('Invalid edit', $post->body);
+        $this->assertSame(1, $this->factChecks);
     }
 
     public function test_a_story_is_reviewed_by_openai_only_once(): void
@@ -699,27 +706,25 @@ class ResearchPipelineTest extends TestCase
 
     public function test_an_openai_hold_sends_the_article_to_manual_review(): void
     {
-        Setting::put('openai_editor_can_block', '1');
         $post = $this->throughEditor(['decision' => 'hold', 'hold_reason' => 'The sources disagree on where it happened.', 'concerns' => [], 'search_requests' => [], 'edits' => []]);
         $this->assertSame('manual_review', $post->review_status);
         $this->assertStringContainsString('OpenAI editor: The sources disagree', $post->research_package['hold_reason']);
         $this->assertSame('held', $post->research_package['openai_editor']['outcome']);
+        $this->assertFalse(\App\Services\StorySynthesizer::retryDue($post, 0));
+        $body = $post->body;
+        \App\Support\EditorialDesk::apply($post, 'approve');
+        $this->assertSame('ready', $post->refresh()->review_status);
+        $this->assertSame($body, $post->body);
+        $this->assertNotNull($post->web_researched_at);
+        $this->assertSame(1, $this->factChecks);
     }
 
-    public function test_an_openai_concern_it_could_not_settle_goes_back_to_the_local_rewrite_never_to_publication(): void
+    public function test_861_remaining_incorrect_title_requires_a_human(): void
     {
-        Setting::put('openai_editor_can_block', '1');
-        $post = $this->throughEditor(['decision' => 'approved', 'hold_reason' => '', 'search_requests' => [], 'edits' => [],
-            'concerns' => [['claim' => 'near Farragut Square', 'problem' => 'no source places it there']]]);
-        $this->assertSame('needs_rewrite', $post->review_status);
-        $this->assertSame('sent_back', $post->research_package['openai_editor']['outcome']);
-        $issue = collect($post->fact_check['issues'])->firstWhere('source', 'openai_editor');
-        $this->assertSame('critical', $issue['severity']);
-        $this->assertStringContainsString('OpenAI editor: no source places it there', $issue['problem']);
-        // The existing one-rewrite loop takes it, with the concern in the local model's findings.
-        $this->assertTrue(\App\Services\StorySynthesizer::fixableFactCheck($post));
-        $this->assertStringContainsString('near Farragut Square', \App\Services\StorySynthesizer::previousFindings($post));
-        $this->assertNotEmpty(\App\Support\PublishGate::failures($post));
+        $review = ['outcome' => 'corrected', 'draft' => ['body' => 'The U.S. attorney’s office said so. U.S. District Attorney Erin Creegan spoke.']];
+        $this->assertNotNull(\App\Services\OpenAiEditor::manualReason($review));
+        $review['draft']['body'] = 'U.S. Attorney Erin Creegan spoke.';
+        $this->assertNull(\App\Services\OpenAiEditor::manualReason($review));
     }
 
     public function test_the_admin_switch_turns_the_editor_on_without_a_restart(): void

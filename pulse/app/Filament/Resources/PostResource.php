@@ -564,8 +564,8 @@ class PostResource extends Resource
                     ->modalSubmitActionLabel('Send now')
                     ->action(fn (Post $record) => self::pushToPhones($record)),
                 Tables\Actions\ActionGroup::make([
-                    self::editorialAction('approve', 'Approve (write it)', 'heroicon-o-check-circle', 'success',
-                        'The AI writes this story even from one source or with a sensitive claim, with attribution, and the fact-check still runs before it can publish.'),
+                    self::editorialAction('approve', 'Approve story', 'heroicon-o-check-circle', 'success',
+                        'For a completed OpenAI review, approve the current draft for publication checks without rewriting. Other stories proceed to writing and fact-checking.'),
                     self::editorialAction('reject', 'Reject', 'heroicon-o-x-circle', 'danger', 'The story leaves the queue for good.'),
                     self::editorialAction('retry', 'Retry now', 'heroicon-o-arrow-path', 'gray', 'The AI researches and writes this story again on its next run.'),
                     self::editorialAction('prioritize', 'Prioritize', 'heroicon-o-arrow-up-circle', 'warning', 'The story gets the viral score, so it is written next.'),

@@ -41,8 +41,13 @@ final class EditorBudget
     {
         $m = self::month();
 
-        return round(self::charged()
-            + (float) EditorLedgerEntry::query()->where('month', $m)->where('status', 'reserved')->sum('reserved_usd'), 5);
+        // One snapshot: a concurrent settlement must not fall between two separate sums.
+        $legacy = (float) (Setting::query()->where('key', self::key())->value('value') ?? 0);
+        $committed = EditorLedgerEntry::query()->where('month', $m)
+            ->selectRaw("SUM(CASE WHEN status = 'charged' THEN charged_usd WHEN status = 'reserved' THEN reserved_usd ELSE 0 END) AS committed")
+            ->first()->committed;
+
+        return round((float) $committed + $legacy, 5);
     }
 
     /** Settled charges only. */
@@ -64,12 +69,12 @@ final class EditorBudget
         return self::spent() + $worstCaseUsd <= self::limit();
     }
 
-    /** Worst case for one call: ~3 bytes per input token, the full output cap (reasoning included). Null = price unknown. */
+    /** Worst case for one call: one token per input byte plus framing allowance, the full output cap (reasoning included). Null = price unknown. */
     public static function worstCase(string $model, int $inputBytes, int $maxOutputTokens): ?float
     {
         $price = AiModels::price($model);
 
-        return $price ? round((($inputBytes / 3) * $price[0] + $maxOutputTokens * $price[2]) / 1_000_000, 5) : null;
+        return $price ? ceil((($inputBytes + 1024) * $price[0] + $maxOutputTokens * $price[2]) / 10) / 100_000 : null;
     }
 
     /** Reserve $usd for one call. Returns the ledger id, or null when it does not fit (or the lock is busy). */
@@ -92,7 +97,7 @@ final class EditorBudget
     public static function settle(int $id, float $usd, int $promptTokens = 0, int $completionTokens = 0, ?string $model = null): void
     {
         EditorLedgerEntry::query()->whereKey($id)->update(array_filter([
-            'status' => 'charged', 'charged_usd' => round(max(0.0, $usd), 5),
+            'status' => 'charged', 'charged_usd' => ceil(max(0.0, $usd) * 100_000) / 100_000,
             'prompt_tokens' => $promptTokens, 'completion_tokens' => $completionTokens, 'model' => $model,
             'updated_at' => now(),
         ], fn ($v) => $v !== null));

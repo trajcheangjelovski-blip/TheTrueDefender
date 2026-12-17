@@ -111,12 +111,26 @@ final class SourceEditor
 
                 continue;
             }
+            // #859: a single paragraph wrapper is presentation, never part of the replacement.
+            if ($field === 'body') {
+                $unwrap = fn (string $s) => preg_replace('~^\s*<p>((?:(?!</?p\b).)*)</p>\s*$~is', '$1', $s);
+                $old = $unwrap($old);
+                $new = $unwrap($new);
+                if (trim($old) === '') {
+                    $dropped[$i] = 'empty paragraph';
+                    continue;
+                }
+            }
             // 17 Dec 2026, #855: the editor sometimes quotes the HTML itself, link tags included, and keeps the same link
             // in its rewrite. Work on the visible text (the link is put back around its words below); a link that is
             // not already in the original is still refused.
             if (preg_match('~<(?:/?(?:' . self::INLINE . ')\b)~i', $old . $new)) {
                 $urls = fn (string $s) => preg_match_all('~https?://[^\s"\'<>]+~i', $s, $m) ? array_unique($m[0]) : [];
-                if (array_diff($urls($new), $urls($old))) {
+                // Model may quote plain original text but repeat its existing links in the replacement.
+                // Only allow URLs already in the unique matched span. Rebuild with the original tags.
+                $match = self::locate((string) ($draft[$field] ?? ''), html_entity_decode(strip_tags($old), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+                $existing = $match ? substr($draft[$field], $match[0], $match[1]) : '';
+                if (array_diff($urls($new), $urls($existing))) {
                     $dropped[$i] = 'a correction may not add a link';
 
                     continue;
@@ -385,6 +399,10 @@ court terms (temporary order vs final ruling, charged vs convicted, suspect vs d
 currencies, percentages; wrong names, places, ages; quotations not in the sources or altered; unsupported
 allegations; a headline that claims more than the body; missing context that changes the meaning; sources that
 disagree; background the sources do not support; facts superseded by a newer development in the sources.
+Check every occurrence of corrected titles and legal terms across all fields. Distinguish U.S. Attorney
+from district attorney. Attribute unofficial reports to the actual speakers. Preserve uncertainty and conditions.
+Never turn employee claims into agency confirmation. Quote one continuous passage, without joining excerpts
+or adding ellipses. If a central error remains after your edits, hold the article.
 Never name a minor accused or charged with a crime. Never invent a source, quotation, date or URL.
 Corrections: return exact replacements. Each "original" is copied literally from one field, appears exactly once
 there and overlaps no other edit; in the body it never includes HTML tags or spans a link (fix the text on each

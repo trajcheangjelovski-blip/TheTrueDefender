@@ -86,6 +86,16 @@ class BreakingExpandTest extends TestCase
         $this->app->instance(FactChecker::class, $checker);
     }
 
+    public function test_openai_final_story_keeps_length_gate_without_local_expansion(): void
+    {
+        $post = $this->story();
+        $post->forceFill(['research_package' => ['openai_editor' => ['final_review' => true]] + $post->research_package])->save();
+        $body = $post->body;
+        $this->assertNotSame('published', app(BreakingPublisher::class)->attempt($post));
+        $this->assertSame($body, $post->refresh()->body);
+        $this->assertSame('OpenAI final review complete', app(\App\Services\EditorialPipeline::class)->rescue($post));
+    }
+
     public function test_a_short_verified_breaking_story_is_expanded_rechecked_and_published(): void
     {
         $post = $this->story();

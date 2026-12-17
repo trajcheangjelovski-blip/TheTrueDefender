@@ -250,7 +250,7 @@ class OpenAiEditorTest extends TestCase
     }
 
     // 8
-    public function test_08_searxng_down_sends_the_concern_back_to_ollama(): void
+    public function test_08_searxng_down_preserves_the_concern_for_manual_review(): void
     {
         $this->searx = 503;
         $this->replies = [self::reply('needs_research', [], [self::search('farm bill vote')], [['claim' => '52-48', 'problem' => 'tally differs']])];
@@ -258,11 +258,7 @@ class OpenAiEditorTest extends TestCase
         $this->assertSame('sent_back', $r['outcome']);
         $this->assertSame('research_unavailable', $r['reason_code']);
         $this->assertCount(1, $this->calls);   // no final call without the evidence
-        $fc = OpenAiEditor::concernsAsFactCheck(['verdict' => 'ready', 'claims_checked' => 6, 'issues' => []], $r['concerns']);
-        $this->assertSame('needs_rewrite', $fc['verdict']);
-        $this->assertSame(6, $fc['claims_checked']);
-        $this->assertSame('critical', $fc['issues'][0]['severity']);
-        $this->assertNotEmpty($fc['issues'][0]['fix']);   // so the local rewrite loop takes it (StorySynthesizer::fixableFactCheck)
+        $this->assertSame('tally differs', OpenAiEditor::manualReason($r));
     }
 
     // 9
@@ -429,6 +425,15 @@ class OpenAiEditorTest extends TestCase
     }
 
     // 16
+    public function test_monthly_limit_cannot_exceed_seventeen_usd(): void
+    {
+        Setting::put('openai_editor_monthly_usd', '1000');
+        $this->assertSame(17.0, EditorBudget::limit());
+        $this->assertNotNull(EditorBudget::reserve(16.99, null, 'review', 'gpt-5.4'));
+        $this->assertNull(EditorBudget::reserve(0.02, null, 'review', 'gpt-5.4'));
+        $this->assertGreaterThan(0.01, EditorBudget::worstCase('gpt-5.4', 5000, 100));
+    }
+
     public function test_16_reservations_never_overshoot_the_limit(): void
     {
         Setting::put('openai_editor_monthly_usd', '1');

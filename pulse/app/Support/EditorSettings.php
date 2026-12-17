@@ -127,9 +127,11 @@ final class EditorSettings
         return self::bool('openai_editor_flex', (bool) config('services.openai.editor_flex', false));
     }
 
+    public const MAX_MONTHLY_USD = 17.0;
+
     public static function monthlyLimit(): float
     {
-        return max(0.0, (float) self::setting('openai_editor_monthly_usd', config('services.openai.editor_monthly_usd', 9)));
+        return min(self::MAX_MONTHLY_USD, max(0.0, (float) self::setting('openai_editor_monthly_usd', config('services.openai.editor_monthly_usd', 9))));
     }
 
     public static function researchEnabled(): bool
@@ -167,24 +169,6 @@ final class EditorSettings
     public static function improvements(): bool
     {
         return self::bool('openai_editor_improvements', true);
-    }
-
-    /**
-     * May the editor stop a story the local check passed (send it back for a rewrite, or hold it)? Off by default
-     * (17 Dec 2026): off, it only improves stories, and anything it could not settle is recorded for an editor.
-     */
-    public static function canBlock(): bool
-    {
-        return self::bool('openai_editor_can_block', false);
-    }
-
-    /**
-     * Run a full local (Ollama) fact-check again on an OpenAI-corrected draft? Off by default (17 Dec 2026): it
-     * took 3-8 minutes per story, and each correction is already proven by a source quote in code.
-     */
-    public static function localRecheck(): bool
-    {
-        return self::bool('openai_editor_local_recheck', false);
     }
 
     public static function detailedLog(): bool

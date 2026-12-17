@@ -84,7 +84,7 @@ class EditorReviewResource extends Resource
             ])
             ->filters([
                 Tables\Filters\SelectFilter::make('outcome')->options([
-                    'approved' => 'Approved', 'corrected' => 'Corrected', 'sent_back' => 'Sent back to Ollama', 'held' => 'Held', 'skipped' => 'Skipped',
+                    'approved' => 'Approved', 'corrected' => 'Corrected', 'sent_back' => 'Unresolved concerns', 'held' => 'Held', 'skipped' => 'Skipped',
                 ]),
                 Tables\Filters\SelectFilter::make('reason_code')->label('Reason')->options(OpenAiEditor::REASONS),
             ])
@@ -137,7 +137,7 @@ class EditorReviewResource extends Resource
                         . (filled($e['quote'] ?? null) ? '<br><span style="color:#6b7280">Evidence: “' . e($e['quote']) . '”' . (filled($e['source'] ?? null) ? ' — ' . e($e['source']) : '') . '</span>' : ''))),
                 Infolists\Components\TextEntry::make('dropped')->label('Rejected corrections')->html()
                     ->state(fn (EditorReview $r) => $list($r->dropped, fn ($e) => e(($e['type'] ?? 'fact') . ' · ' . ($e['field'] ?? '')) . ': “' . e($e['before'] ?? '') . '” → “' . e($e['after'] ?? '') . '” — <strong>' . e($e['why'] ?? '') . '</strong>')),
-                Infolists\Components\TextEntry::make('concerns')->label('Unresolved concerns (sent back to Ollama)')->html()
+                Infolists\Components\TextEntry::make('concerns')->label('Unresolved concerns')->html()
                     ->state(fn (EditorReview $r) => $list($r->concerns, fn ($c) => '“' . e($c['claim'] ?? '') . '”: ' . e($c['problem'] ?? ''))),
             ]),
             Infolists\Components\Section::make('Research and sources')->schema([

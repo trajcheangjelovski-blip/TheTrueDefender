@@ -111,6 +111,18 @@ class SourceEditorTest extends TestCase
         $this->assertSame([0 => 'a correction may not add a link'], $dropped);
     }
 
+    public function test_859_visible_original_can_retain_links_from_the_actual_paragraph(): void
+    {
+        $link = '<a href="https://laist.com/report">LAist</a>';
+        $quote = 'Two employees expect no track this year';
+        $result = SourceEditor::apply(['body' => "<p>The agency confirmed it, per {$link}.</p>"], [
+            ['type' => 'fact', 'field' => 'body', 'original' => '<p>The agency confirmed it, per LAist.</p>',
+                'replacement' => "<p>{$quote}, per {$link}.</p>", 'source_index' => 0, 'quote' => $quote],
+        ], [['text' => $quote]], $dropped);
+        $this->assertSame([], $dropped);
+        $this->assertSame("<p>{$quote}, per {$link}.</p>", $result['body']);
+    }
+
     public function test_locate_finds_curly_quotes_and_rejects_half_a_link(): void
     {
         $this->assertNotNull(SourceEditor::locate('<p>It’s “done,” he said.</p>', 'It\'s "done," he said.'));

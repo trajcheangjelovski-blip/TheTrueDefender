@@ -27,6 +27,12 @@ class EditorialDesk
                 $package['verification'] = ['decision' => 'approved_manual', 'label' => SourcePolicy::LABELS['approved_manual'],
                     'reason' => 'An editor approved this story' . (filled($note) ? ": {$note}" : '.'), 'tier' => SourcePolicy::tier($post->source_url),
                     'independent' => PublishGate::distinctSourceCount($post), 'at' => now()->toIso8601String()];
+                if (\App\Services\OpenAiEditor::isFinal($post)) {
+                    unset($package['hold_reason']);
+                    $package['openai_editor']['approved_at'] = now()->toIso8601String();
+                    $post->forceFill(['research_package' => $package, 'review_status' => 'ready', 'queued_at' => now()]);
+                    break;
+                }
                 // Written (or rewritten) by the AI next, then fact-checked as usual.
                 $post->forceFill(['research_package' => $package, 'review_status' => null, 'web_researched_at' => null, 'queued_at' => now()]);
                 self::resetRetries($post);
@@ -36,6 +42,11 @@ class EditorialDesk
                 $post->forceFill(['research_package' => $package, 'review_status' => 'rejected', 'queued_at' => null]);
                 break;
             case 'retry':
+                // An explicit human retry starts a new draft. Automatic jobs never clear this flag.
+                if (\App\Services\OpenAiEditor::isFinal($post)) {
+                    $package['openai_editor']['final_review'] = false;
+                    $post->forceFill(['research_package' => $package]);
+                }
                 $post->forceFill(['review_status' => null, 'web_researched_at' => null, 'queued_at' => $post->queued_at ?? now()]);
                 self::resetRetries($post);
                 break;

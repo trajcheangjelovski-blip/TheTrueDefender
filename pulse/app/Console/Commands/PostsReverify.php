@@ -33,7 +33,7 @@ class PostsReverify extends Command
 
         $checked = $found = $skipped = 0;
         foreach ($held as $post) {
-            if (SourcePolicy::newSourceFound($post)) {
+            if (\App\Services\OpenAiEditor::isFinal($post) || SourcePolicy::newSourceFound($post)) {
                 continue;   // waiting for its AI retry
             }
             if ($post->review_status === 'needs_research' && \App\Services\StorySynthesizer::retryDue($post, 30)) {
