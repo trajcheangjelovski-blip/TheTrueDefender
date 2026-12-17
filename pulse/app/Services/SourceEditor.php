@@ -172,6 +172,12 @@ final class SourceEditor
 
                     continue;
                 }
+                if ($field === 'body' && strtolower(trim((string) ($edit['reason'] ?? ''))) === 'readability'
+                    && ! self::safeReadabilityEdit($old, $new)) {
+                    $dropped[$i] = 'readability edit failed the clarity or preservation check';
+
+                    continue;
+                }
                 if ($why = self::styleProblem($old, $new, $draftText)) {
                     $dropped[$i] = $why;
 
@@ -325,6 +331,19 @@ final class SourceEditor
         return $out;
     }
 
+    private static function safeReadabilityEdit(string $old, string $new): bool
+    {
+        if (preg_match('~["“”]~u', html_entity_decode($old . $new, ENT_QUOTES | ENT_HTML5))
+            || SeoAnalyzer::readingEase($new) <= SeoAnalyzer::readingEase($old)) {
+            return false;
+        }
+        $pattern = '~\d+(?:[.,]\d+)*%?|\b(?:no|not|never|may|might|could|would|should|will|must|allegedly|reportedly|alleged|said|according|denied|claimed|estimated|about|nearly|at least|up to)\b|n[’\x27]t\b~iu';
+        preg_match_all($pattern, mb_strtolower($old), $before);
+        preg_match_all($pattern, mb_strtolower($new), $after);
+
+        return $before[0] === $after[0];
+    }
+
     /** Why a style edit is not purely stylistic (null = fine): it may not bring in new numbers, names or quotations. */
     public static function styleProblem(string $old, string $new, string $draftText): ?string
     {
@@ -430,6 +449,9 @@ After facts, copy-edit for a 9/10 newsroom standard. Do not grade the story. Use
 besides copied wording. Lead with who did what, where and why it matters. Make the excerpt add a distinct detail.
 Split dense sentences, prefer active verbs, remove filler and repeated conclusions. Preserve every qualification,
 legal distinction, attribution, direct quote and link. Never add a fact, name, number or quotation through style.
+For low Flesch scores, prioritize readability within those four edits. Use reason "readability" for each such
+body style edit. Replace one unique full sentence at a time, outside quotes and links. Split long clauses,
+use plain verbs and keep names, figures, legal terms, attribution and qualifiers intact. Avoid overlap with facts.
 Search: use one specific subject phrase naturally in the first paragraph and meta_title (30–60 characters).
 Write a complete 120–160 character meta_description with the verified news, no teaser or cut-off ending.
 Replace the whole metadata value where needed. Keep dates and certainty consistent with the final article.

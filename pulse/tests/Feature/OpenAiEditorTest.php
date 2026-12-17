@@ -167,6 +167,29 @@ class OpenAiEditorTest extends TestCase
         $this->assertSame($this->draft(), $r['draft']);
     }
 
+    public function test_readability_uses_one_review_and_preserves_uncertainty(): void
+    {
+        $draft = $this->draft();
+        $old = 'The legislation could provide agricultural producers with additional financial assistance for the acquisition of equipment.';
+        $draft['body'] = "<p>{$old}</p>";
+        $edit = ['type' => 'style', 'field' => 'body', 'original' => $old,
+            'replacement' => 'The bill could give farmers more money to buy tools.',
+            'source_index' => -1, 'quote' => '', 'reason' => 'readability'];
+        $this->replies = [self::reply('approved', [$edit])];
+        $r = $this->review($draft);
+        $this->assertCount(1, $this->calls);
+        $this->assertStringContainsString('paragraphs 1', $this->calls[0]['messages'][1]['content']);
+        $this->assertSame('corrected', $r['outcome']);
+        $this->assertGreaterThan($r['report']['reading_ease_before'], $r['report']['reading_ease_after']);
+
+        $edit['replacement'] = 'The bill gives farmers more money to buy tools.';
+        $this->replies = [self::reply('approved', [$edit])];
+        $r = $this->review($draft);
+        $this->assertCount(2, $this->calls);
+        $this->assertSame('approved', $r['outcome']);
+        $this->assertSame($draft['body'], $r['draft']['body']);
+    }
+
     public function test_quality_changes_use_the_existing_review_and_keep_the_sources(): void
     {
         $draft = $this->draft();

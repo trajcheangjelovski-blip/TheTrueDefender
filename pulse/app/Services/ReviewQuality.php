@@ -32,6 +32,27 @@ final class ReviewQuality
             $hints[] = 'Split the long first sentence without losing attribution.';
         }
 
+        $ease = SeoAnalyzer::readingEase($body);
+        if ($ease < 50) {
+            preg_match_all('~<p\b[^>]*>(.*?)</p>~is', $body, $paragraphs);
+            $scores = [];
+            foreach ($paragraphs[1] as $i => $paragraph) {
+                $plain = html_entity_decode($paragraph, ENT_QUOTES | ENT_HTML5);
+                if (str_word_count($plain) < 12 || preg_match('~[<"“”]~u', $plain)) {
+                    continue;
+                }
+                $score = SeoAnalyzer::readingEase($paragraph);
+                if ($score < 50) {
+                    $scores[$i + 1] = $score;
+                }
+            }
+            if ($scores) {
+                asort($scores);
+                $targets = implode(', ', array_slice(array_keys($scores), 0, 4));
+                $hints[] = "Flesch reading ease {$ease}/100. Aim for 55–65. Simplify dense prose in paragraphs {$targets} (count <p> from 1).";
+            }
+        }
+
         return $hints;
     }
 

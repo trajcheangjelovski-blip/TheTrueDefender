@@ -125,7 +125,7 @@ class SeoAnalyzer
             'keyword_density_pct' => ($kw !== '' && $words > 0)
                 ? round(substr_count(Str::lower($text), $kw) / max(1, $words) * 100, 2)
                 : 0.0,
-            'flesch_reading_ease' => $this->flesch($text, $words),
+            'flesch_reading_ease' => self::flesch($text, $words),
         ];
     }
 
@@ -306,8 +306,15 @@ class SeoAnalyzer
         ];
     }
 
+    public static function readingEase(string $html): float
+    {
+        $text = trim(preg_replace('/\s+/', ' ', strip_tags($html)));
+
+        return self::flesch($text, str_word_count($text));
+    }
+
     /** Flesch Reading Ease (approximate; 0–100, higher = easier). */
-    private function flesch(string $text, int $words): float
+    private static function flesch(string $text, int $words): float
     {
         if ($words === 0) {
             return 0.0;

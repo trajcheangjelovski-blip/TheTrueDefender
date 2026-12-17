@@ -493,6 +493,11 @@ final class OpenAiEditor
         $report = Arr::only($this->rec, ['outcome', 'decision', 'reason_code', 'reason', 'model', 'calls', 'searches', 'usd', 'edits', 'dropped', 'concerns', 'search_requests', 'second_opinion'])
             + ['review_id' => $review?->id, 'at' => now()->toIso8601String()];
 
+        if ($this->rec['calls'] > 0) {
+            $report['reading_ease_before'] = SeoAnalyzer::readingEase($this->rec['original']['body'] ?? '');
+            $report['reading_ease_after'] = SeoAnalyzer::readingEase($draft['body'] ?? '');
+        }
+
         return ['outcome' => $outcome, 'draft' => $draft, 'reason_code' => $code, 'reason' => $reason,
             'concerns' => $this->rec['concerns'], 'added_sources' => $usedSources, 'report' => $report, 'record' => $this->rec];
     }
