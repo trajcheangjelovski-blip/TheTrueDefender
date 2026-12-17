@@ -33,7 +33,7 @@ final class SourceEditor
     }
 
     /** The JSON schema of a reply. The follow-up review after research cannot ask for more research. */
-    public static function schema(bool $followUp = false, bool $headings = false): array
+    public static function schema(bool $followUp = false, bool $headings = false, array $slots = []): array
     {
         $str = ['type' => 'string'];
         $edit = ['type' => $str + ['enum' => ['fact', 'style']], 'field' => $str + ['enum' => self::FIELDS], 'original' => $str,
@@ -50,6 +50,7 @@ final class SourceEditor
             'concerns' => ['type' => 'array', 'items' => $obj($concern)],
             'search_requests' => ['type' => 'array', 'items' => $obj($search)],
             'edits' => ['type' => 'array', 'items' => $obj($edit)],
+            ...($slots ? ['copy' => $obj(array_fill_keys($slots, $str))] : []),
             ...($headings ? ['subheadings' => ['type' => 'array', 'items' => $obj([
                 'before_paragraph' => ['type' => 'integer'], 'text' => $str,
             ])]] : []),
@@ -192,6 +193,11 @@ final class SourceEditor
                     continue;
                 }
             }
+            if ($new !== '' && ($missing = self::unsupportedDetail($old, $new, $type === 'fact' ? $quote : ''))) {
+                $dropped[$i] = 'missing direct evidence for ' . $missing;
+
+                continue;
+            }
             if ($span !== null) {
                 [$start, $length, $links] = $span;
                 $rebuilt = self::withLinks($new, $links, $field === 'body');
@@ -331,15 +337,53 @@ final class SourceEditor
         return $out;
     }
 
+    /** A real source excerpt can still be unrelated to the specific change. */
+    public static function unsupportedDetail(string $old, string $new, string $quote): ?string
+    {
+        // Do not turn qualified reporting into a definitive claim using an unrelated excerpt.
+        $hedge = '~\b(?:allegedly|reportedly|may|might|could|would|alleged|suspected|expected|appears?)\b~i';
+        if ($quote !== '' && preg_match($hedge, $old) && ! preg_match($hedge, $new) && ! (preg_match('~\bscheduled\b~i', $new) && preg_match('~\b(?:will|scheduled|set to)\b~i', $quote))
+            && preg_match('~\b(?:is|has|was|did|are|were|will|won|confirmed)\b~i', $new) && ! str_contains(self::flat($quote), self::flat($new))) {
+            return 'removing uncertainty';
+        }
+        $pattern = '~\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b'
+            . '|\b(?:today|tomorrow|yesterday|convicted|charged|indicted|sentenced|acquitted|arrested|pleaded guilty|found guilty|ruled|ordered|confirmed|admitted|will|definitely|proved|must|never|not|million|billion|trillion)\b'
+            . '|[$€£]?\d+(?:[.,:]\d+)*%?~iu';
+        $extract = static function (string $s) use ($pattern): array {
+            $s = self::flat(strip_tags($s));
+            preg_match_all($pattern, $s, $tokens);
+            preg_match_all('~\b(?:[A-Z]{2,}|[A-Z][a-z]+(?: [A-Z][a-z]+)+)\b~u', $s, $names);
+            $words = preg_split('/\s+/', implode(' ', $names[0]), -1, PREG_SPLIT_NO_EMPTY);
+
+            return array_map('mb_strtolower', array_merge($tokens[0], array_diff($words, ['The', 'In', 'On', 'At', 'A', 'An', 'For', 'After', 'As', 'By', 'From'])));
+        };
+        $known = array_merge($extract($old), $extract($quote));
+        foreach (array_diff($extract($new), $known) as $word) {
+            if (preg_match('/\d/', $word) || ! preg_match('~(?<![\pL\d])' . preg_quote($word, '~') . '(?![\pL\d])~iu', self::flat($old . ' ' . $quote))) {
+                return $word;
+            }
+        }
+
+        return null;
+    }
+
     private static function safeReadabilityEdit(string $old, string $new): bool
     {
-        if (preg_match('~["“”]~u', html_entity_decode($old . $new, ENT_QUOTES | ENT_HTML5))
+        if (! preg_match('~[.!?]$~u', trim($new)) || str_word_count($new) < str_word_count($old) * 0.55
+            || preg_match('~[<>"“”]~u', html_entity_decode($old . $new, ENT_QUOTES | ENT_HTML5))
             || SeoAnalyzer::readingEase($new) <= SeoAnalyzer::readingEase($old)) {
             return false;
         }
-        $pattern = '~\d+(?:[.,]\d+)*%?|\b(?:no|not|never|may|might|could|would|should|will|must|allegedly|reportedly|alleged|said|according|denied|claimed|estimated|about|nearly|at least|up to)\b|n[’\x27]t\b~iu';
+        $pattern = '~\d+(?:[.,]\d+)*%?|\b(?:no|not|never|may|might|could|would|should|will|must|allegedly|reportedly|alleged|said|according|denied|claimed|estimated|report|suspected|appears?|expected|convicted|charged|indicted|arrested|sentenced|acquitted|ruled|ordered|confirmed|million|billion|trillion|about|nearly|at least|up to)\b|n[’\x27]t\b~iu';
         preg_match_all($pattern, mb_strtolower($old), $before);
         preg_match_all($pattern, mb_strtolower($new), $after);
+
+        preg_match_all('~\b(?:[A-Z]{2,}|[A-Z][a-z]{2,})\b~u', $old, $names);
+        foreach (array_diff($names[0], ['The', 'This', 'That', 'These', 'Those', 'For', 'After', 'With', 'While', 'Under', 'When', 'According', 'During', 'But', 'And', 'Although', 'Because', 'Before', 'Despite']) as $name) {
+            if (! preg_match('~\b' . preg_quote($name, '~') . '\b~u', $new)) {
+                return false;
+            }
+        }
 
         return $before[0] === $after[0];
     }
@@ -430,7 +474,8 @@ disagree; background the sources do not support; facts superseded by a newer dev
 Check every occurrence of corrected titles and legal terms across all fields. Distinguish U.S. Attorney
 from district attorney. Attribute unofficial reports to the actual speakers. Preserve uncertainty and conditions.
 Never turn employee claims into agency confirmation. Quote one continuous passage, without joining excerpts
-or adding ellipses. If a central error remains after your edits, hold the article.
+or adding ellipses. The quote itself must show every changed weekday, date, figure, speaker and legal status.
+Never infer the event day from publication or today's date. If uncertain, omit that detail or flag the issue. If a central error remains after your edits, hold the article.
 Never name a minor accused or charged with a crime. Never invent a source, quotation, date or URL.
 Corrections: return exact replacements. Each "original" is copied literally from one field, appears exactly once
 there and overlaps no other edit; in the body it never includes HTML tags or spans a link (fix the text on each
@@ -449,7 +494,13 @@ After facts, copy-edit for a 9/10 newsroom standard. Do not grade the story. Use
 besides copied wording. Lead with who did what, where and why it matters. Make the excerpt add a distinct detail.
 Split dense sentences, prefer active verbs, remove filler and repeated conclusions. Preserve every qualification,
 legal distinction, attribution, direct quote and link. Never add a fact, name, number or quotation through style.
-For low Flesch scores, prioritize readability within those four edits. Use reason "readability" for each such
+Complete every requested copy field separately from edits. For each sentence in options.simplify, return
+only the clearer replacement in its matching copy field. Use short common words, split clauses into two
+sentences and keep all names, attribution, figures, conditions and legal terms. Preserve the meaning exactly.
+Use an empty string only for conflicts with fact edits or unsafe rewrites. Never duplicate these in edits.
+For copy.search_title write a complete short headline (40–55 characters). For copy.search_description
+write a full sentence (130–150 characters) from the corrected lead. Do not repeat metadata in edits.
+For other readability improvements, Use reason "readability" for each such
 body style edit. Replace one unique full sentence at a time, outside quotes and links. Split long clauses,
 use plain verbs and keep names, figures, legal terms, attribution and qualifiers intact. Avoid overlap with facts.
 Search: use one specific subject phrase naturally in the first paragraph and meta_title (30–60 characters).

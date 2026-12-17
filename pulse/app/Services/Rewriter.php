@@ -479,7 +479,7 @@ class Rewriter
                 ? "- takeaways: for an article of roughly 550+ words with several distinct developments, two to four short, specific bullets; for a short or single-event story, none. Never pad to a number.\n"
                 : '')
             . "- update_note: revision mode only — later developments (see task); otherwise \"\".\n"
-            . "- Use plain words and active verbs. Aim for 12–18 words per sentence on average. Keep each paragraph to one idea and preserve precise legal terms. The excerpt and lead should give different verified details. Use the central subject naturally in both the lead and search title.\n"
+            . "- Use plain words and active verbs. Aim for 12–16 words per sentence and Flesch Reading Ease above 55. Break up lists and long clauses. Prefer common verbs to abstract nouns. Keep each paragraph to one idea and preserve precise legal terms. The excerpt and lead should give different verified details. Use the central subject naturally in both the lead and search title.\n"
             . "- meta_title: 30–60 characters. meta_description: one complete sentence, 120–160 characters, ending with punctuation.\n"
             . "- story_type: the structure you used.\n"
             . "- corrections: confirmed factual corrections, each with the finding number it fixes (revision mode only; otherwise empty).\n"

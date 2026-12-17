@@ -167,6 +167,44 @@ class OpenAiEditorTest extends TestCase
         $this->assertSame($this->draft(), $r['draft']);
     }
 
+    public function test_872_an_authentic_but_irrelevant_quote_cannot_change_the_day_or_verdict(): void
+    {
+        $quote = 'The two-page digital disruption preparedness plan, issued by National Defence Minister David McGuinty';
+        $draft = ['excerpt' => 'Canada issued its plan on Tuesday.'];
+        foreach (['Thursday', 'Dec. 18', 'Friday'] as $change) {
+            $result = SourceEditor::apply($draft, [self::fact('Tuesday', $change, 0, $quote, 'excerpt')], [['text' => $quote]], $failed);
+            $this->assertSame($draft, $result);
+            $this->assertStringContainsString('missing direct evidence', $failed[0]);
+        }
+        $this->assertSame('convicted', SourceEditor::unsupportedDetail('charged', 'convicted', $quote));
+        $this->assertNotNull(SourceEditor::unsupportedDetail('52', '51', 'There were 51.5 million votes.'));
+        $this->assertNull(SourceEditor::unsupportedDetail('Tuesday', 'Thursday', 'Canada issued the plan Thursday.'));
+    }
+
+    public function test_difficult_copy_has_required_slots_and_a_verified_short_search_title(): void
+    {
+        $draft = $this->draft();
+        $old = 'The legislation could provide agricultural producers with additional financial assistance for the acquisition of equipment.';
+        $draft['body'] = "<p>{$old}</p>";
+        $reply = self::reply('approved');
+        $reply['copy'] = ['s1' => 'The bill could give farmers more money to buy tools.',
+            'search_title' => 'Senate passes farm bill to aid farmers', 'search_description' => str_repeat('overlong ', 22)];
+        $this->replies = [$reply];
+        $r = $this->review($draft);
+        $this->assertCount(1, $this->calls);
+        $schema = $this->calls[0]['response_format']['json_schema']['schema'];
+        $this->assertContains('copy', $schema['required']);
+        $this->assertContains('s1', $schema['properties']['copy']['required']);
+        $this->assertSame($reply['copy']['search_title'], $r['draft']['meta_title']);
+        $this->assertSame($draft['meta_description'], $r['draft']['meta_description']);
+        $this->assertGreaterThan($r['report']['reading_ease_before'], $r['report']['reading_ease_after']);
+        $this->assertSame('Canada urges citizens to stockpile supplies', \App\Services\ReviewQuality::title(
+            'Canada urges citizens to stockpile supplies amid digital disruption fears'));
+        $lead = 'Canada has asked families to keep cash on hand, print out key phone numbers and pick a meeting spot in case phone service goes down.';
+        $this->assertSame($lead, \App\Services\ReviewQuality::description(['headline' => 'Canada issues guidance',
+            'meta_description' => 'Canada has asked families to keep cash on hand.', 'body' => "<p>{$lead}</p>"]));
+    }
+
     public function test_readability_uses_one_review_and_preserves_uncertainty(): void
     {
         $draft = $this->draft();

@@ -197,7 +197,7 @@ class EditorialPipeline
         }
         if ($finalReview && \App\Support\EditorSettings::improvements()) {
             $draft['meta_description'] = ReviewQuality::description($draft);
-            $draft['meta_title'] = \App\Support\MetaTitle::fit(
+            $draft['meta_title'] = ReviewQuality::title(
                 self::safeMeta((string) ($draft['meta_title'] ?? ''), $draft, $draft['headline']) ?: $draft['headline']);
         }
         $post->forceFill([

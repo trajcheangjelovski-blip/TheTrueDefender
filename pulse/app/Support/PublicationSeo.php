@@ -21,7 +21,7 @@ final class PublicationSeo
     public static function assess(Post $post, bool $prepare = true): bool
     {
         if ($prepare) {
-            $post->meta_title = MetaTitle::fit(trim((string) $post->meta_title) ?: (string) $post->title);
+            $post->meta_title = ReviewQuality::title(trim((string) $post->meta_title) ?: (string) $post->title);
             $post->meta_description = ReviewQuality::description([
                 'headline' => $post->title, 'body' => $post->body, 'excerpt' => $post->excerpt,
                 'meta_description' => $post->meta_description,

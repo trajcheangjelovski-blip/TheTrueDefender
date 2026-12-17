@@ -306,6 +306,47 @@ final class OpenAiEditor
             }
         }
 
+        // Apply optional polish after corrections. A stale sentence must never displace a fact edit.
+        if (EditorSettings::improvements() && is_array($reply['copy'] ?? null)) {
+            $copy = $reply['copy'];
+            foreach ($reply['targets'] ?? [] as $key => $old) {
+                $new = trim((string) ($copy[$key] ?? ''));
+                if ($new === '' || $old === $new || substr_count($edited['body'], $old) !== 1) {
+                    continue;
+                }
+                $row = ['type' => 'style', 'field' => 'body', 'before' => $old, 'after' => $new,
+                    'reason' => 'readability', 'quote' => '', 'source' => null, 'by' => $model];
+                $edit = $row + ['original' => $old, 'replacement' => $new];
+                $candidate = SourceEditor::apply($edited, [$edit], $evidence, $failed);
+                if ($failed || SeoAnalyzer::readingEase($candidate['body']) <= SeoAnalyzer::readingEase($edited['body'])) {
+                    $this->rec['dropped'][] = $row + ['why' => $failed[0] ?? 'no net readability gain'];
+                    continue;
+                }
+                $edited['body'] = $candidate['body'];
+                $this->rec['edits'][] = $row;
+            }
+            $reference = strip_tags(implode(' ', [$edited['headline'] ?? '', $edited['excerpt'] ?? '', $edited['body'] ?? '']));
+            foreach (['search_title' => ['meta_title', 30, 60], 'search_description' => ['meta_description', 120, 160]] as $key => [$field, $min, $max]) {
+                $new = trim((string) ($copy[$key] ?? ''));
+                $old = $edited[$field] ?? '';
+                if ($new === '' || $new === $old) {
+                    continue;
+                }
+                $row = ['type' => 'style', 'field' => $field, 'before' => $old, 'after' => $new,
+                    'reason' => 'search snippet', 'quote' => '', 'source' => null, 'by' => $model];
+                if (mb_strlen($new) < $min || mb_strlen($new) > $max || preg_match('~[<>]|https?://|\.{3}|…~i', $new)
+                    || ($field === 'meta_description' && ! preg_match('/[.!?][”"’)]?$/u', $new))
+                    || SourceEditor::unsupportedDetail($reference, $new, '')
+                    || SourceEditor::styleProblem($reference, $new, mb_strtolower($reference))
+                    || EditorialPipeline::safeMeta($new, $edited, null) === null) {
+                    $this->rec['dropped'][] = $row + ['why' => 'invalid or unsupported search snippet'];
+                    continue;
+                }
+                $edited[$field] = $new;
+                $this->rec['edits'][] = $row;
+            }
+        }
+
         if (EditorSettings::improvements() && ! empty($reply['subheadings']) && isset($edited['body'])) {
             [$edited['body'], $headings] = ReviewQuality::headings($edited['body'], $reply['subheadings']);
             foreach ($headings as $paragraph => $label) {
@@ -354,16 +395,30 @@ final class OpenAiEditor
         if ($kind !== 'compact' && EditorSettings::improvements()) {
             $options['copy_desk'] = ReviewQuality::hints($draft);
         }
+        $slots = $targets = [];
+        if ($kind === 'first' && EditorSettings::improvements()) {
+            $targets = ReviewQuality::targets($draft['body'] ?? '');
+            $slots = ['search_title', 'search_description', ...array_keys($targets)];
+            if ($targets) {
+                $options['simplify'] = $targets;
+            }
+        }
         $input = SourceEditor::input($draft, $evidence, $context, $options);
         $system = SourceEditor::prompt($followUp, $kind !== 'compact' && EditorSettings::improvements(), $kind === 'second', $kind === 'compact');
         $limit = SourceEditor::MAX_INPUT_BYTES + ($followUp ? 14000 : 0);
+        if (strlen($input) > $limit && $targets) {
+            unset($options['simplify']);
+            $slots = ['search_title', 'search_description'];
+            $targets = [];
+            $input = SourceEditor::input($draft, $evidence, $context, $options);
+        }
         if (strlen($input) > $limit) {
             return [null, ['too_large', 'draft and sources exceed the ' . intdiv($limit, 1000) . ' KB limit']];
         }
         $headings = $kind !== 'compact' && EditorSettings::improvements()
             && ! preg_match('~<h[23]\b~i', $draft['body'] ?? '')
             && substr_count($draft['body'] ?? '', '<p') >= 6 && str_word_count(strip_tags($draft['body'] ?? '')) >= 350;
-        $schema = SourceEditor::schema($followUp, $headings);
+        $schema = SourceEditor::schema($followUp, $headings, $slots);
         $worst = EditorBudget::worstCase($model, strlen($system . $input . json_encode($schema)), EditorSettings::maxTokens());
         if ($worst === null) {
             return [null, ['unpriced_model', "no known price for {$model}, so its cost cannot be limited"]];
@@ -410,6 +465,11 @@ final class OpenAiEditor
             return [null, ['invalid_output', 'unusable reply' . ($ai->lastError() ? ' (' . $ai->lastError() . ')' : '')]];
         }
 
+        $reply['targets'] = $targets;
+        if (! $slots) {
+            unset($reply['copy']);
+        }
+
         return [$reply, ['', '']];
     }
 
@@ -435,7 +495,8 @@ final class OpenAiEditor
         }
         if ($review['outcome'] === 'sent_back') {
             foreach ($review['concerns'] as $concern) {
-                if (empty($concern['validation_failure']) || in_array($concern['field'] ?? '', ['headline', 'excerpt'], true)) {
+                if (str_contains($concern['problem'] ?? '', 'missing direct evidence for ')
+                    || empty($concern['validation_failure']) || in_array($concern['field'] ?? '', ['headline', 'excerpt'], true)) {
                     return ($concern['problem'] ?? '') ?: 'Unresolved factual concern';
                 }
             }

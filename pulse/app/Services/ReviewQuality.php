@@ -56,6 +56,56 @@ final class ReviewQuality
         return $hints;
     }
 
+    /** Select unique sentences that can be replaced without crossing a quote or link. */
+    public static function targets(string $body): array
+    {
+        if (SeoAnalyzer::readingEase($body) >= 50) {
+            return [];
+        }
+        preg_match_all('~<p\b[^>]*>(.*?)</p>~is', $body, $paragraphs);
+        $ranked = [];
+        foreach ($paragraphs[1] as $paragraph) {
+            if (preg_match('~["“”]~u', html_entity_decode($paragraph, ENT_QUOTES | ENT_HTML5))) {
+                continue;
+            }
+            foreach (EditorialStandards::sentences(strip_tags($paragraph)) as $sentence) {
+                $words = str_word_count($sentence);
+                if ($words < 12 || $words > 65 || substr_count($body, $sentence) !== 1
+                    || ! preg_match('~[.!?]$~', $sentence) || str_contains($sentence, '&')) {
+                    continue;
+                }
+                $difficulty = 55 - SeoAnalyzer::readingEase($sentence);
+                if ($difficulty > 0) {
+                    $ranked[$sentence] = $words * $difficulty;
+                }
+            }
+        }
+        arsort($ranked);
+        $targets = [];
+        foreach (array_slice(array_keys($ranked), 0, 12) as $i => $text) {
+            $targets['s' . ($i + 1)] = $text;
+        }
+
+        return $targets;
+    }
+
+    /** Prefer a complete headline clause over an arbitrary last word. */
+    public static function title(string $title): string
+    {
+        if (mb_strlen($title) > 60) {
+            $parts = preg_split('~\s+(?=amid |after |as |while |during |despite |following |— |– )~iu', $title);
+            while (count($parts) > 1) {
+                array_pop($parts);
+                $short = rtrim(implode(' ', $parts), ', ');
+                if (mb_strlen($short) >= 30 && mb_strlen($short) <= 60) {
+                    return $short;
+                }
+            }
+        }
+
+        return \App\Support\MetaTitle::fit($title);
+    }
+
     /** Validate short topic labels against the section itself. Never insert model HTML. */
     public static function headings(string $body, array $suggestions): array
     {
@@ -98,17 +148,21 @@ final class ReviewQuality
                 $candidates[] = $sentence;
             }
         }
+        $fallback = null;
         foreach ($candidates as $raw) {
             $candidate = EditorialStandards::sentencesWithin((string) $raw, 160);
             if (mb_strlen($candidate) >= 45 && preg_match('/[.!?][”"’)]?$/u', $candidate)
                 && ! preg_match('/\b(?:Gov|Sen|Rep|Dr|Mr|Mrs|Ms|Gen|Lt|Rev|Prof|St)\.$/i', $candidate)
                 && ! EditorialStandards::excerptNeedsContext($candidate)
                 && EditorialPipeline::safeMeta($candidate, $draft, null) !== null) {
-                return $candidate;
+                if (mb_strlen($candidate) >= 120) {
+                    return $candidate;
+                }
+                $fallback ??= $candidate;
             }
         }
 
-        return mb_strlen($headline) <= 160 ? $headline : '';
+        return $fallback ?? (mb_strlen($headline) <= 160 ? $headline : '');
     }
 
     public static function keyword(Post $post): ?string
