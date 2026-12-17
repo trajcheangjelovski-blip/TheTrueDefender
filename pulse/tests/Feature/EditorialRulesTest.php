@@ -73,6 +73,8 @@ class EditorialRulesTest extends TestCase
 
     public function test_the_url_follows_the_published_headline_only_at_first_publication(): void
     {
+        // This scenario isolates a non-SEO rule. Supply a passing on-page assessment.
+        $this->partialMock(\App\Services\SeoAnalyzer::class)->shouldReceive('reviewedScore')->andReturn(['score' => 91]);
         Queue::fake();
         $cat = Category::firstOrCreate(['slug' => 'us-news'], ['name' => 'US News']);
         $post = Post::create(['title' => 'American Airlines pilot sentenced after arriving at Heathrow under the influence',

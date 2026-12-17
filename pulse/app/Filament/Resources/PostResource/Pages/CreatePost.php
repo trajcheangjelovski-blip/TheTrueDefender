@@ -12,6 +12,11 @@ class CreatePost extends CreateRecord
 {
     protected static string $resource = PostResource::class;
 
+    protected function mutateFormDataBeforeCreate(array $data): array
+    {
+        return \App\Support\PublicationSeo::manual(new \App\Models\Post, $data);
+    }
+
     /** Every new post is AI SEO-optimized automatically on creation. */
     protected function afterCreate(): void
     {

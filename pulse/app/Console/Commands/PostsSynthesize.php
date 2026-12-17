@@ -57,6 +57,7 @@ class PostsSynthesize extends Command
         $open = \App\Support\DailyCap::unfilledSlots();
         $released = \App\Support\DailyCap::released();
         $readyBySection = Post::where('status', 'draft')->whereNotNull('queued_at')->where('review_status', 'ready')
+            ->where('seo_score', '>=', \App\Support\PublicationSeo::MINIMUM)
             ->get(['id', 'category_id'])->countBy(fn ($p) => $slugs[$p->category_id] ?? '?');
         $readyTotal = $readyBySection->sum();
 

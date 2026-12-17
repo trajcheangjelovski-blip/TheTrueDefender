@@ -26,15 +26,27 @@ class Publisher
                 ->where('updated_at', $post->getRawOriginal('updated_at'))->exists()) {
                 return false;
             }
-            self::publishDraft($post, $images, $booster);
+            if (! PublicationSeo::assess($post)) {
+                self::holdForSeo($post);
+                return false;
+            }
 
-            return true;
+            return self::publishDraft($post, $images, $booster);
         } finally {
             $lock->release();
         }
     }
 
-    private static function publishDraft(Post $post, ImageService $images, SeoBooster $booster): void
+    private static function holdForSeo(Post $post): void
+    {
+        $reason = PublicationSeo::reason($post);
+        if ($post->isDirty(['seo_score', 'seo_analysis', 'meta_title', 'meta_description', 'focus_keyword'])) {
+            $post->saveQuietly();
+        }
+        EditorialLog::onChange("seo-hold:{$post->id}", $reason, "Held #{$post->id} for {$reason}");
+    }
+
+    private static function publishDraft(Post $post, ImageService $images, SeoBooster $booster): bool
     {
         // AI-first image, matching the sources' ai_image preference; a blip just
         // leaves the category icon (posts:backfill-images heals it later).
@@ -80,6 +92,12 @@ class Publisher
             }
         }
 
+        // The legacy headline guard may have changed the final copy.
+        if (! PublicationSeo::assess($post, false)) {
+            self::holdForSeo($post);
+            return false;
+        }
+
         // A normal save fires PostObserver (social fan-out); web push is handled
         // separately by the throttled push:notify job.
         $post->forceFill([
@@ -97,20 +115,6 @@ class Publisher
             EditorialLog::write("Published #{$post->id} with wording for an editor to polish (" . implode(', ', array_keys($notes)) . ") — {$post->title}");
         }
 
-        if ($finalReview) {
-            return; // Preserve reviewed metadata and body.
-        }
-
-        // Search metadata (meta title/description/keyword — never the body).
-        try {
-            if ((int) ($post->seo_score ?? 0) < 80) {
-                $booster->boost($post);
-            }
-            if (app(\App\Services\HeadlineGuard::class)->review($post->refresh(), ['meta_title'])) {
-                $post->saveQuietly();
-            }
-        } catch (\Throwable) {
-            // non-fatal — the post is still published
-        }
+        return true;
     }
 }

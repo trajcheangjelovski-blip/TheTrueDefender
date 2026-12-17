@@ -198,6 +198,8 @@ class DailySlotsTest extends TestCase
 
     public function test_queue_publishes_viral_first_and_world_waits_its_three_hours(): void
     {
+        // This scenario isolates a non-SEO rule. Supply a passing on-page assessment.
+        $this->partialMock(\App\Services\SeoAnalyzer::class)->shouldReceive('reviewedScore')->andReturn(['score' => 91]);
         Setting::put('min_sources_to_publish', '2');
         Setting::put('min_publish_words', '100');
         $images = \Mockery::mock(ImageService::class);

@@ -98,6 +98,8 @@ class BreakingExpandTest extends TestCase
 
     public function test_a_short_verified_breaking_story_is_expanded_rechecked_and_published(): void
     {
+        // This scenario isolates a non-SEO rule. Supply a passing on-page assessment.
+        $this->partialMock(\App\Services\SeoAnalyzer::class)->shouldReceive('reviewedScore')->andReturn(['score' => 91]);
         $post = $this->story();
         $this->fakeWriterAndChecker($this->body(20, 'b'), 'ready');       // ~420 words
 

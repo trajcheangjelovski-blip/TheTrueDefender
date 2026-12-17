@@ -142,7 +142,7 @@ class OpinionsGenerate extends Command
             }
             $image ??= $images->copyOf($topic->featured_image);
 
-            Post::create([
+            $column = new Post([
                 'title' => $op['title'],
                 'slug' => $this->uniqueSlug($op['title']),
                 'excerpt' => $op['excerpt'],
@@ -163,6 +163,12 @@ class OpinionsGenerate extends Command
                 'review_status' => 'ready',
                 'ai_usage' => $ai->usage(),
             ]);
+            if (! \App\Support\PublicationSeo::assess($column)) {
+                $column->forceFill(['status' => 'draft', 'published_at' => null, 'review_status' => 'manual_review'])->save();
+                $this->warn('Opinion held. ' . \App\Support\PublicationSeo::reason($column));
+                continue;
+            }
+            $column->save();
             $this->info('Created opinion: ' . $op['title']);
             $made++;
         }

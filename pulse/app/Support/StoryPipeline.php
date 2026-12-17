@@ -241,6 +241,9 @@ class StoryPipeline
             // Same for one the final check held at its last promotion attempt (7 Dec: #99, "research could not
             // establish the event", held every new story for 3 hours). posts:promote-queued sets the mark and
             // keeps re-checking it; a story that later passes is published as usual.
+            if ($post->review_status === 'ready' && ! PublicationSeo::passes($post->seo_score)) {
+                continue;
+            }
             if ($post->review_status === 'ready' && Cache::has(self::finalHoldKey($post->id))) {
                 continue;
             }

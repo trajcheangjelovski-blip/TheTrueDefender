@@ -52,8 +52,62 @@ class PublishFlowTest extends TestCase
         return $post;
     }
 
+    public function test_seo_floor_includes_80_and_never_penalizes_a_score_over_90(): void
+    {
+        foreach ([null, 0, 79, 101] as $score) {
+            $this->assertFalse(\App\Support\PublicationSeo::passes($score));
+        }
+        foreach ([80, 82, 90, 91, 100] as $score) {
+            $this->assertTrue(\App\Support\PublicationSeo::passes($score));
+        }
+    }
+
+    public function test_missing_or_stale_seo_is_recomputed_before_publish_without_network(): void
+    {
+        \Illuminate\Support\Facades\Http::fake();
+        $images = \Mockery::mock(ImageService::class);
+        $images->shouldNotReceive('forPost');
+        $booster = \Mockery::mock(SeoBooster::class);
+        $booster->shouldNotReceive('boost');
+        foreach ([null, 99] as $score) {
+            $post = $this->story(['seo_score' => $score, 'body' => '<p>Short text.</p>']);
+            $this->assertFalse(Publisher::publish($post, $images, $booster));
+            $this->assertSame('draft', $post->refresh()->status);
+            $this->assertNull($post->published_at);
+            $this->assertNotNull($post->seo_score);
+            $this->assertLessThan(80, $post->seo_score);
+            $this->assertSame('local', $post->seo_analysis['engine']);
+        }
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+    }
+
+    public function test_a_real_optimized_final_draft_reaches_the_seo_floor_and_publishes(): void
+    {
+        \Illuminate\Support\Facades\Http::fake();
+        $text = '<p>The river trail opened in May. The path is free for all to use.</p><h2>Walking from town</h2>';
+        $text .= str_repeat('<p>Walk from the park to the lake. Stop to rest on the bench by the big tree.</p>', 20);
+        $text .= '<p>The <a href="https://example.org/">river trail</a> ends at the lake.</p>';
+        $post = $this->story(['body' => $text, 'title' => 'River trail opens for spring walks in town',
+            'focus_keyword' => 'river trail', 'seo_score' => 40, 'featured_image' => 'photo.jpg',
+            'meta_description' => 'The new river trail links the town park to the lake and gives walkers a free route through the woods, with benches along the way.',
+            'research_package' => ['openai_editor' => ['final_review' => true]]]);
+        $this->assertTrue(Publisher::publish($post, \Mockery::mock(ImageService::class), \Mockery::mock(SeoBooster::class)));
+        $this->assertSame('published', $post->refresh()->status);
+        $this->assertGreaterThanOrEqual(80, $post->seo_score);
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+    }
+
+    public function test_manual_publish_cannot_submit_an_old_high_score(): void
+    {
+        $this->expectException(\Illuminate\Validation\ValidationException::class);
+        \App\Support\PublicationSeo::manual(new Post, ['title' => 'Example', 'body' => '<p>Draft.</p>',
+            'status' => 'published', 'seo_score' => 100]);
+    }
+
     public function test_866_concurrent_and_stale_publishers_cannot_publish_twice(): void
     {
+        // This scenario isolates a non-SEO rule. Supply a passing on-page assessment.
+        $this->partialMock(\App\Services\SeoAnalyzer::class)->shouldReceive('reviewedScore')->andReturn(['score' => 91]);
         $post = $this->story(['research_package' => ['openai_editor' => ['final_review' => true]]]);
         $copy = $post->fresh();
         $images = \Mockery::mock(ImageService::class);
@@ -70,6 +124,8 @@ class PublishFlowTest extends TestCase
 
     public function test_a_checked_story_is_not_held_for_wording_and_is_published_with_a_note(): void
     {
+        // This scenario isolates a non-SEO rule. Supply a passing on-page assessment.
+        $this->partialMock(\App\Services\SeoAnalyzer::class)->shouldReceive('reviewedScore')->andReturn(['score' => 91]);
         Setting::put('min_publish_words', '50');
         $post = $this->story();
         $this->assertSame([], PublishGate::failures($post), 'a stock phrase alone does not hold a fact-checked story');

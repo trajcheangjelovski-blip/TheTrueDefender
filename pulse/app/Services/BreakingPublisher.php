@@ -92,7 +92,8 @@ class BreakingPublisher
         }
 
         if (! Publisher::publish($post, $this->images, $this->booster)) {
-            return 'draft changed or already being published';
+            return $post->isDirty('seo_analyzed_at') || ($post->seo_score !== null && $post->seo_score < \App\Support\PublicationSeo::MINIMUM)
+                ? \App\Support\PublicationSeo::reason($post) : 'draft changed or already being published';
         }
         Log::info("Breaking fast lane published #{$post->id}: {$post->title}");
 

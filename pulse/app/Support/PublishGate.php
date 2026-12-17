@@ -458,7 +458,7 @@ class PublishGate
                 isset($fails['ai-tell']) ? $fails['ai-tell'] : 'Own wording, no copied structure flagged.'),
             'writing_quality' => $c(! array_intersect(array_keys($wording), ['lead-missing', 'excerpt-repeats-lead', 'background-ending', 'unrelated-ending', 'ending-repeats-opening']), false,
                 $wording ? implode(' ', array_slice($wording, 0, 1)) : 'Lead, structure and ending pass.'),
-            'seo_quality' => $c($post->seo_score === null ? null : $post->seo_score >= 70, false, 'SEO score ' . ($post->seo_score ?? 'not analyzed') . '.'),
+            'seo_quality' => $c($post->seo_score === null ? null : PublicationSeo::passes($post->seo_score), false, 'SEO score ' . ($post->seo_score ?? 'not analyzed') . '.'),
             'adsense_quality' => $c(! array_intersect(array_keys($fails), ['thin', 'outreach', 'ai-tell', 'disabled-section', 'public-source-section']), false,
                 "{$words} words" . (array_intersect(array_keys($fails), ['thin', 'outreach']) ? '; ' . ($fails['thin'] ?? $fails['outreach']) : '; no thin-content or fabricated-outreach signal.')),
             'reader_value' => $c($words >= 500 && (filled($post->takeaways) || filled($post->faqs) || substr_count((string) $post->body, '<h2') >= 2), false,

@@ -280,6 +280,8 @@ class StoryRankTest extends TestCase
 
     public function test_the_best_ranked_story_wins_the_slot_not_the_first_one(): void
     {
+        // This scenario isolates a non-SEO rule. Supply a passing on-page assessment.
+        $this->partialMock(\App\Services\SeoAnalyzer::class)->shouldReceive('reviewedScore')->andReturn(['score' => 91]);
         $this->fakePublishing();
         $first = $this->draft('politics', 81, 'first', ['review_status' => 'ready', 'queued_at' => now()->subMinutes(40), 'research_package' => $this->researchPackage()]);
         $better = $this->draft('politics', 80, 'better', ['review_status' => 'ready', 'research_package' => $this->researchPackage(), 'coverage_outlets' => ['a.com', 'b.com', 'c.com'],

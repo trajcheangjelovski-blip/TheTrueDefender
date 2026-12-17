@@ -14,6 +14,11 @@ class EditPost extends EditRecord
 {
     protected static string $resource = PostResource::class;
 
+    protected function mutateFormDataBeforeSave(array $data): array
+    {
+        return \App\Support\PublicationSeo::manual($this->record, $data);
+    }
+
     protected function getHeaderActions(): array
     {
         return [

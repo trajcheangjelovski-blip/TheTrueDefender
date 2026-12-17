@@ -58,10 +58,10 @@ class SeoAnalyzer
     public function reviewedScore(\App\Models\Post $post): array
     {
         $signals = $this->signals($post->title, $post->body, $post->meta_title, $post->meta_description,
-            $post->focus_keyword, route('post.show', $post));
+            $post->focus_keyword, filled($post->slug) ? route('post.show', $post) : null);
         $signals['has_featured_image_with_alt'] = filled($post->featured_image);
 
-        return $this->localScore($signals, 'Checked in code after final editorial review.');
+        return $this->localScore($signals, 'On-page checks before publication.');
     }
 
     /** Human-readable cause when the AI call fails (shown in the score panel). */
