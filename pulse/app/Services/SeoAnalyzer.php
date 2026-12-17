@@ -54,6 +54,16 @@ class SeoAnalyzer
         return $this->localScore($signals, $reason);
     }
 
+    /** Score reviewed copy without asking the writer to review or replace it. */
+    public function reviewedScore(\App\Models\Post $post): array
+    {
+        $signals = $this->signals($post->title, $post->body, $post->meta_title, $post->meta_description,
+            $post->focus_keyword, route('post.show', $post));
+        $signals['has_featured_image_with_alt'] = filled($post->featured_image);
+
+        return $this->localScore($signals, 'Checked in code after final editorial review.');
+    }
+
     /** Human-readable cause when the AI call fails (shown in the score panel). */
     private function failureReason(\Throwable $e): string
     {

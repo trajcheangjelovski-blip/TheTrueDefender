@@ -161,6 +161,34 @@ class SourcePolicyTest extends TestCase
             'held by the research, not the fact-check');
     }
 
+    public function test_864_new_coverage_cannot_reopen_a_failed_factual_rewrite(): void
+    {
+        $post = $this->story('https://www.cbsnews.com/a', ['review_status' => 'needs_research',
+            'web_researched_at' => now()->subHour(), 'research_package' => ['hold_reason' => 'Fact-check still failed after one automatic rewrite: attribution']]);
+        SourcePolicy::saveRecheckState($post, ['found_at' => now()->toIso8601String()]);
+        $this->assertFalse(StorySynthesizer::retryDue($post, 30));
+        $this->artisan('posts:reverify --dry')->assertSuccessful();
+        $this->assertSame('needs_research', $post->refresh()->review_status);
+        $this->artisan('posts:reverify')->assertSuccessful();
+        $this->assertSame('manual_review', $post->refresh()->review_status);
+        EditorialDesk::apply($post, 'retry');
+        $this->assertFalse(StorySynthesizer::exhaustedFactCheck($post->refresh()));
+        $this->assertNull($post->web_researched_at);
+    }
+
+    public function test_reviewed_post_uses_no_model_for_seo_or_caption(): void
+    {
+        Http::fake();
+        $post = $this->story('https://www.cbsnews.com/a', ['review_status' => 'ready',
+            'research_package' => ['openai_editor' => ['final_review' => true]]]);
+        $body = $post->body;
+        $result = app(\App\Services\SeoOptimizer::class)->optimizePost($post);
+        $this->assertSame('local', $result['engine']);
+        $this->assertSame($post->title, app(\App\Services\SocialCaptionService::class)->for($post));
+        $this->assertSame($body, $post->refresh()->body);
+        Http::assertNothingSent();
+    }
+
     public function test_same_story_matching(): void
     {
         $this->assertTrue(SourcePolicy::sameStory('Thomas Begay, last of original Navajo Code Talkers, dies at 101', 'Navajo Code Talker Thomas Begay dies at 101'));

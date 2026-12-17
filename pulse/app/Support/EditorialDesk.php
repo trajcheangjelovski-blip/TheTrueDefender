@@ -22,6 +22,11 @@ class EditorialDesk
         $from = $post->review_status;
         $package = (array) ($post->research_package ?? []);
 
+        if (in_array($action, ['approve', 'retry'], true) && \App\Services\StorySynthesizer::exhaustedFactCheck($post)) {
+            unset($package['fact_check_exhausted'], $package['hold_reason']);
+            $post->forceFill(['research_package' => $package]);
+        }
+
         switch ($action) {
             case 'approve':
                 $package['verification'] = ['decision' => 'approved_manual', 'label' => SourcePolicy::LABELS['approved_manual'],

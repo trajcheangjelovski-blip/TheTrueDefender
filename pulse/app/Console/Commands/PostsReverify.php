@@ -33,6 +33,14 @@ class PostsReverify extends Command
 
         $checked = $found = $skipped = 0;
         foreach ($held as $post) {
+            if (\App\Services\StorySynthesizer::exhaustedFactCheck($post)) {
+                // Restore legacy holds erroneously reopened by a source search, without touching a new decision.
+                if (! $dry && $post->review_status === 'needs_research') {
+                    Post::whereKey($post->id)->where('status', 'draft')->where('review_status', 'needs_research')
+                        ->where('updated_at', $post->updated_at)->update(['review_status' => 'manual_review']);
+                }
+                continue;
+            }
             if (\App\Services\OpenAiEditor::isFinal($post) || SourcePolicy::newSourceFound($post)) {
                 continue;   // waiting for its AI retry
             }

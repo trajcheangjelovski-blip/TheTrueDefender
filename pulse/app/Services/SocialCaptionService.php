@@ -23,7 +23,7 @@ class SocialCaptionService
 
         // Never cut a sentence (10 Dec 2026: posts went out as "Gov." and cut mid-word): whole sentences of the
         // summary that fit, otherwise the headline.
-        $caption = $this->generate($post);
+        $caption = OpenAiEditor::isFinal($post) ? null : $this->generate($post);
         if (\App\Support\EditorialStandards::socialTextProblem($caption) !== null) {
             $caption = \App\Support\EditorialStandards::sentencesWithin((string) $post->excerpt, 180) ?: Str::limit(strip_tags((string) $post->title), 180, '');
         }

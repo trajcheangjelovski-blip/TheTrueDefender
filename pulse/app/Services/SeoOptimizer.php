@@ -24,6 +24,16 @@ class SeoOptimizer
     /** Optimize a post. Returns the final analysis (after links + meta applied). */
     public function optimizePost(Post $post, bool $overwrite = false): array
     {
+        if (OpenAiEditor::isFinal($post) && ! $overwrite) {
+            if (blank($post->focus_keyword)) {
+                $post->focus_keyword = SeoBooster::pickKeyword((string) $post->title, (string) $post->body);
+            }
+            $analysis = $this->analyzer->reviewedScore($post);
+            $post->forceFill(['seo_score' => $analysis['score'], 'seo_analysis' => $analysis, 'seo_analyzed_at' => now()])->saveQuietly();
+
+            return $analysis;
+        }
+
         // Add validated internal + authoritative external links first, so the
         // score reflects them (idempotent — skips already-linked posts).
         try {

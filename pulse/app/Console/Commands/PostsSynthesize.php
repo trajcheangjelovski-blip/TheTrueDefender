@@ -153,7 +153,7 @@ class PostsSynthesize extends Command
         $key = function ($p) use ($slugs, &$due) {
             $slug = $slugs[$p->category_id] ?? null;
 
-            return array_merge([$p->is_breaking ? 0 : 1], \App\Support\SectionTurn::key($slug, (int) $p->editorial_score, null,
+            return array_merge([$p->is_breaking ? 0 : 1, filled($p->web_researched_at) ? 1 : 0], \App\Support\SectionTurn::key($slug, (int) $p->editorial_score, null,
                 $due[(string) $slug] ??= \App\Support\SectionPace::due($slug)));
         };
         $posts = $posts->filter(fn ($p) => $p->is_breaking || \App\Support\SectionPace::blocked($slugs[$p->category_id] ?? null, (int) $p->editorial_score) === null)

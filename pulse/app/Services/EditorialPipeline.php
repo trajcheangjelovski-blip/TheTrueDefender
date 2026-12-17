@@ -214,7 +214,9 @@ class EditorialPipeline
             return $this->holdForResearch($post, $ai, $braveBefore, 'OpenAI editor: ' . $manualReason, 'manual_review');
         }
         try {
-            $this->seo->optimizePost($post);
+            if ($fc['verdict'] === 'ready') {
+                $this->seo->optimizePost($post);
+            }
         } catch (\Throwable) {
         }
 
@@ -223,6 +225,7 @@ class EditorialPipeline
         if ($fc['verdict'] !== 'ready' && \Illuminate\Support\Facades\Cache::has("fc-retry:{$post->id}")) {
             $pkg = (array) $post->research_package;
             $top = collect($fc['issues'] ?? [])->where('severity', 'critical')->pluck('problem')->take(2)->implode(' ');
+            $pkg['fact_check_exhausted'] = true;
             $pkg['hold_reason'] = 'Fact-check still failed after one automatic rewrite: ' . ($top ?: $fc['verdict']);
             $post->forceFill(['review_status' => 'manual_review', 'research_package' => $pkg])->save();
         }

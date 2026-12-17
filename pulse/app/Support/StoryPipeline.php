@@ -120,7 +120,8 @@ class StoryPipeline
                 ->orWhereNull('seo_score')->orWhere('seo_score', '<', 80))
             ->orderByDesc('published_at')
             ->get()
-            ->first(fn ($p) => (int) Cache::get("finish-attempts:{$p->id}", 0) < 3);
+            ->first(fn ($p) => (blank($p->featured_image) || ! \App\Services\OpenAiEditor::isFinal($p))
+                && (int) Cache::get("finish-attempts:{$p->id}", 0) < 3);
     }
 
     /** Give live posts their featured image and raise SEO to 80+ (call while holding the lock). */
@@ -137,7 +138,7 @@ class StoryPipeline
                 } catch (\Throwable) {
                 }
             }
-            if ((int) ($post->seo_score ?? 0) < 80) {
+            if (! \App\Services\OpenAiEditor::isFinal($post) && (int) ($post->seo_score ?? 0) < 80) {
                 try {
                     app(\App\Services\SeoBooster::class)->boost($post->fresh());
                 } catch (\Throwable $e) {

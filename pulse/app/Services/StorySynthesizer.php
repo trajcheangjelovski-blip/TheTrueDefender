@@ -40,6 +40,9 @@ class StorySynthesizer
      */
     public static function retryDue(Post $post, int $afterMinutes): bool
     {
+        if (self::exhaustedFactCheck($post) || OpenAiEditor::isFinal($post)) {
+            return false;
+        }
         if (! in_array($post->review_status, ['needs_research', 'needs_rewrite'], true) || ! $post->web_researched_at
             || (int) Cache::get("re-research:{$post->id}", 0) >= self::MAX_RETRIES) {
             return false;
@@ -82,6 +85,13 @@ class StorySynthesizer
         $fc = (array) $post->fact_check;
 
         return \Illuminate\Support\Str::limit(trim(FactChecker::feedback($fc) . "\n" . FactChecker::unverifiedFeedback($fc)), 3000);
+    }
+
+    /** A failed factual rewrite is a human decision, even when another outlet is later found. */
+    public static function exhaustedFactCheck(Post $post): bool
+    {
+        return ! empty($post->research_package['fact_check_exhausted'])
+            || str_starts_with((string) ($post->research_package['hold_reason'] ?? ''), 'Fact-check still failed after one automatic rewrite:');
     }
 
     public static function noteRetry(Post $post): void
