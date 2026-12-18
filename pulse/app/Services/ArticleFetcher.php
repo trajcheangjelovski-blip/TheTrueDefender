@@ -5,6 +5,7 @@ namespace App\Services;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Symfony\Component\Process\Process;
 
 /**
  * Fetches the full text of a source news article so the AI can write a
@@ -39,7 +40,7 @@ class ArticleFetcher
             return $empty;
         }
 
-        $result = \Illuminate\Support\Facades\Cache::get($cacheKey = 'article-extract:v2:' . md5($url));
+        $result = \Illuminate\Support\Facades\Cache::get($cacheKey = 'article-extract:v3:' . md5($url));
         if (is_array($result)) {
             return $result;
         }
@@ -49,10 +50,7 @@ class ArticleFetcher
             return $empty;   // failures aren't cached, so a later retry can succeed
         }
 
-        $result = [
-            'text' => $this->textFromHtml($html),
-            'image' => $this->ogImage($html),
-        ] + $this->metadata($html);
+        $result = $this->document($html);
         \Illuminate\Support\Facades\Cache::put($cacheKey, $result, now()->addHours(6));
 
         return $result;
@@ -111,7 +109,7 @@ class ArticleFetcher
     {
         $html = $this->download($url);
 
-        return $html ? $this->textFromHtml($html) : null;
+        return $html ? $this->document($html)['text'] : null;
     }
 
     /**
@@ -125,7 +123,7 @@ class ArticleFetcher
         if (blank($url) || ! \App\Support\UrlSafety::isPublic($url)) {
             return $empty;
         }
-        $result = \Illuminate\Support\Facades\Cache::get($cacheKey = 'article-extract:v2:' . md5($url));
+        $result = \Illuminate\Support\Facades\Cache::get($cacheKey = 'article-extract:v3:' . md5($url));
         if (is_array($result)) {
             return $result;
         }
@@ -146,7 +144,7 @@ class ArticleFetcher
         if (! $html) {
             return $empty;
         }
-        $result = ['text' => $this->textFromHtml($html), 'image' => $this->ogImage($html)] + $this->metadata($html);
+        $result = $this->document($html);
         \Illuminate\Support\Facades\Cache::put($cacheKey, $result, now()->addHours(6));
 
         return $result;
@@ -165,7 +163,7 @@ class ArticleFetcher
                     // stripped-down page (or block) unknown bots, which is a big
                     // reason full-text extraction was failing.
                     'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-                    'Accept' => 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+                    'Accept' => 'text/html,application/xhtml+xml,application/pdf,application/xml;q=0.9,*/*;q=0.8',
                     'Accept-Language' => 'en-US,en;q=0.9',
                 ])
                 ->get($url)
@@ -176,6 +174,35 @@ class ArticleFetcher
 
             return null;
         }
+    }
+
+    /** Parse bounded PDF text without shell interpolation, OCR, or executing embedded content. */
+    private function document(string $bytes): array
+    {
+        if (! str_starts_with($bytes, '%PDF-')) {
+            return ['text' => $this->textFromHtml($bytes), 'image' => $this->ogImage($bytes)] + $this->metadata($bytes);
+        }
+
+        $result = ['text' => null, 'image' => null, 'title' => null, 'site_name' => null, 'published_at' => null, 'modified_at' => null];
+        if (strlen($bytes) > 2_000_000) {
+            return $result;
+        }
+
+        try {
+            $process = new Process(['pdftotext', '-f', '1', '-l', '30', '-enc', 'UTF-8', '-', '-']);
+            $process->setInput($bytes);
+            $process->setTimeout(12);
+            $process->mustRun();
+            $text = trim($process->getOutput());
+            if (mb_strlen($text) >= self::MIN_CHARS) {
+                // Keep enough of the document for claim-based passage selection downstream.
+                $result['text'] = mb_substr($text, 0, 100000);
+            }
+        } catch (\Throwable $e) {
+            Log::info('PDF evidence extraction failed: '.get_class($e));
+        }
+
+        return $result;
     }
 
     /** The page's high-res social-share image (og:image / twitter:image). */

@@ -60,6 +60,15 @@ class PublishGate
         if (! self::isOpinion($post) && $post->review_status !== 'ready') {
             $fails['not-verified'] = 'Not verified by the independent fact-check (status: ' . ($post->review_status ?: 'not checked') . ').';
         }
+        // Never turn a skipped or incomplete mandatory verification into a local-only approval.
+        $report = (array) ($post->research_package['openai_editor'] ?? []);
+        $draft = ['headline' => (string) $post->title, 'excerpt' => (string) $post->excerpt, 'body' => (string) $post->body];
+        if (! self::isOpinion($post) && EditorSettings::enabled()
+            && (VerificationProfile::mandatory($draft) || ! empty($report['mandatory_verification']))
+            && (empty($report['mandatory_verification']) || empty($report['final_review'])
+                || (int) ($report['calls'] ?? 0) < 2 || ! in_array($report['outcome'] ?? null, ['approved', 'corrected'], true))) {
+            $fails['regulatory-verification'] = 'Regulatory claims require primary evidence and a completed independent second review.';
+        }
         if (! empty($post->fact_check['unverified'])) {
             $fails['unverified-claims'] = 'Unverified factual claims require editorial research before publication.';
         }

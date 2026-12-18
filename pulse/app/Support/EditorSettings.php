@@ -131,12 +131,12 @@ final class EditorSettings
 
     public static function monthlyLimit(): float
     {
-        return min(self::MAX_MONTHLY_USD, max(0.0, (float) self::setting('openai_editor_monthly_usd', config('services.openai.editor_monthly_usd', 9))));
+        return min(self::MAX_MONTHLY_USD, max(0.0, (float) self::setting('openai_editor_monthly_usd', config('services.openai.editor_monthly_usd', 17))));
     }
 
     public static function researchEnabled(): bool
     {
-        return self::bool('openai_editor_research', (bool) config('services.openai.editor_research', false));
+        return self::bool('openai_editor_research', (bool) config('services.openai.editor_research', true));
     }
 
     /** Additional SearXNG searches per article (0–2). */

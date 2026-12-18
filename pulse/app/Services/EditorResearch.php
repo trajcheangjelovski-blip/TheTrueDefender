@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use Illuminate\Support\Str;
+use App\Support\VerificationProfile;
 
 /**
  * Targeted research the OpenAI editor asked for, run by Laravel through the self-hosted SearXNG only (never a
@@ -60,7 +61,8 @@ final class EditorResearch
                 ->map(fn ($x, $i) => $x + ['host' => $this->web->hostOf((string) $x['url']), 'rank' => $i])
                 ->filter(fn ($x) => $x['host'] !== '' && $x['host'] !== $own && ! $this->web->blockedHost($x['host'])
                     && ! in_array(self::normalUrl($x['url']), $seen, true))
-                ->sortBy(fn ($x) => self::preference($r['preferred_source_type'], $this->web->tier($x['host'])) * 100 + $x['rank'])
+                ->sortBy(fn ($x) => ($r['preferred_source_type'] === 'official' && VerificationProfile::official($x) ? -1000 : 0)
+                    + self::preference($r['preferred_source_type'], $this->web->tier($x['host'])) * 100 + $x['rank'])
                 ->values();
             $used = 0;
             foreach ($candidates as $c) {
@@ -70,13 +72,14 @@ final class EditorResearch
                 $seen[] = self::normalUrl($c['url']);
                 $page = $this->fetcher->extractPublic($c['url']);
                 $text = (string) ($page['text'] ?? '');
-                if (str_word_count($text) < 120) {
+                $official = $r['preferred_source_type'] === 'official' && VerificationProfile::official($c);
+                if (str_word_count($text) < ($official ? 60 : 120)) {
                     continue;   // no readable article: a search snippet alone is never evidence
                 }
                 if (WebResearcher::isCopyOf((string) ($page['title'] ?? $c['title']), $text, array_merge($known, $found))) {
                     continue;   // a syndicated copy of something we already have
                 }
-                [$passages, $removed] = self::stripInstructions(self::passages($text, $r['claim'] . ' ' . $r['query']));
+                [$passages, $removed] = self::stripInstructions(self::passages($text, $r['claim'] . ' ' . $r['query'], $official ? 6000 : self::PASSAGE_CHARS));
                 if (trim($passages) === '') {
                     continue;
                 }
