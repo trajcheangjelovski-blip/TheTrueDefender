@@ -7,6 +7,7 @@ use App\Models\Post;
 use App\Support\EditorBudget;
 use App\Support\EditorPriority;
 use App\Support\EditorSettings;
+use App\Support\VerificationProfile;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -64,6 +65,10 @@ final class OpenAiEditor
 
     private float $started = 0;
 
+    private bool $mandatoryVerification = false;
+
+    private array $preflightSources = [];
+
     public function __construct(private EditorResearch $research) {}
 
     /**
@@ -73,6 +78,8 @@ final class OpenAiEditor
     public function review(AiClient $ai, ?Post $post, array $draft, array $sources, array $fc = [], bool $save = true): array
     {
         $this->started = microtime(true);
+        $this->mandatoryVerification = VerificationProfile::mandatory($draft);
+        $this->preflightSources = [];
         $model = EditorSettings::model();
         $this->rec = ['post_id' => $post?->id, 'model' => $model, 'calls' => 0, 'searches' => 0, 'prompt_tokens' => 0,
             'completion_tokens' => 0, 'usd' => 0.0, 'original' => Arr::only($draft, SourceEditor::FIELDS), 'edits' => [],
@@ -99,6 +106,23 @@ final class OpenAiEditor
         }
         // The 3 most-copied sentences only: each rewrite is paid output.
         $copied = EditorSettings::improvements() ? SourceEditor::copiedSentences((string) ($draft['body'] ?? ''), $evidence, 3) : [];
+        // Regulatory implementation is a material claim: get official evidence before the first paid call.
+        // The preflight consumes one of the existing search slots, not another API call.
+        if ($this->mandatoryVerification) {
+            if (EditorSettings::maxCalls() < 2) {
+                return $this->finish('held', $draft, 'insufficient_evidence', 'Regulatory verification requires two review passes', $save);
+            }
+            if (EditorSettings::researchEnabled() && EditorSettings::maxSearches() > 0) {
+                $found = $this->research->run([VerificationProfile::request($draft)], $evidence, 1);
+                $this->rec['searches'] = $found['searches'];
+                $this->rec['search_requests'] = $found['log'];
+                $this->preflightSources = $found['sources'];
+                $evidence = array_merge($evidence, $this->preflightSources);
+            }
+            if (! VerificationProfile::primarySources($evidence, $draft)) {
+                return $this->finish('held', $draft, 'insufficient_evidence', 'Regulatory status requires relevant readable official evidence', $save);
+            }
+        }
         $evidence = self::compact($evidence, $draft);
         $this->rec['sources'] = array_map(fn ($s) => Arr::only($s, ['name', 'url', 'published_at', 'modified_at']), $evidence);
         $context = [
@@ -106,15 +130,17 @@ final class OpenAiEditor
             'breaking' => (bool) $post?->is_breaking,
             'original_report_published' => $post?->source_published_at?->copy()->setTimezone('America/New_York')->format('l, F j, Y g:i A T'),
             'our_article_written' => now()->setTimezone('America/New_York')->format('l, F j, Y g:i A T'),
+            'verification_rules' => VerificationProfile::guidance($draft),
+            'mandatory_primary_review' => $this->mandatoryVerification,
         ];
-        $researchOk = EditorSettings::researchEnabled() && EditorSettings::maxCalls() >= 2 && EditorSettings::maxSearches() > 0;
+        $researchOk = EditorSettings::researchEnabled() && EditorSettings::maxCalls() >= 2 && $this->remainingSearches() > 0;
         $cascade = EditorSettings::strategy() === 'cascade';
         $first = $cascade ? EditorSettings::firstModel() : $model;
         $this->rec['model'] = $first;
 
         // ── Call 1 ──
         [$reply, $fail] = $this->call($ai, $post, 'openai_source_editor', $first, $cascade ? 'first_review' : 'review', $draft, $evidence, $context, 'first',
-            ['research_available' => $researchOk, 'max_searches' => $researchOk ? EditorSettings::maxSearches() : 0, 'writing_improvements' => EditorSettings::improvements(), 'copied_wording' => $copied]);
+            ['research_available' => $researchOk, 'max_searches' => $researchOk ? $this->remainingSearches() : 0, 'writing_improvements' => EditorSettings::improvements(), 'copied_wording' => $copied]);
         // #866: never parse a truncated reply. Spend at most the unused second slot
         // on a short factual review, with the same evidence and no third call.
         $compact = $reply === null && $fail[0] === 'invalid_output' && $ai->lastOutcome === 'truncated'
@@ -129,7 +155,10 @@ final class OpenAiEditor
         }
         $this->rec['decision'] = $reply['decision'];
 
-        if ($cascade && ! $compact) {
+        if ($this->mandatoryVerification && $compact) {
+            return $this->finish('held', $draft, 'invalid_output', 'Mandatory independent second review was not completed', $save);
+        }
+        if (($cascade || $this->mandatoryVerification) && ! $compact) {
             return $this->secondOpinion($ai, $post, $draft, $reply, $evidence, $context, $researchOk, $first, $model, $save);
         }
 
@@ -180,7 +209,7 @@ final class OpenAiEditor
         }
         [$edited, $concerns, $badFacts] = $this->applyReply($draft, $reply, $evidence, $compact ? $first : $model);
 
-        return $this->conclude($edited, $concerns, $badFacts, $added, $save);
+        return $this->conclude($edited, $concerns, $badFacts, $added, $save, $evidence);
     }
 
     /**
@@ -200,10 +229,11 @@ final class OpenAiEditor
             $reply['decision'] === 'needs_research' => 'the first review asked for research',
             $badFacts => 'a correction from the first review failed the source check',
             $concerns !== [] => 'the first review raised ' . count($concerns) . ' concern(s)',
+            $this->mandatoryVerification => 'mandatory independent verification of regulatory status and deadlines',
             default => null,
         };
         if ($doubt === null) {
-            return $this->conclude($edited, [], false, [], $save);
+            return $this->conclude($edited, [], false, [], $save, $evidence);
         }
         $this->rec['second_opinion'] = $doubt;
         $this->rec['concerns'] = $concerns;
@@ -218,11 +248,11 @@ final class OpenAiEditor
 
         $added = [];
         if ($reply['decision'] === 'needs_research') {
-            $this->rec['search_requests'] = EditorResearch::clean($reply['search_requests']);
-            if ($researchOk && $this->rec['search_requests']) {
-                $found = $this->research->run($this->rec['search_requests'], $evidence, EditorSettings::maxSearches());
-                $this->rec['searches'] = $found['searches'];
-                $this->rec['search_requests'] = $found['log'];
+            $requests = EditorResearch::clean($reply['search_requests']);
+            if ($researchOk && $requests) {
+                $found = $this->research->run($requests, $evidence, $this->remainingSearches());
+                $this->rec['searches'] += $found['searches'];
+                $this->rec['search_requests'] = array_merge($this->rec['search_requests'], $found['log']);
                 $added = $found['sources'];
                 $this->rec['second_opinion'] .= match ($found['status']) {
                     'ok' => '', 'unavailable' => ' (SearXNG did not answer)', default => ' (the searches found no readable source)',
@@ -236,7 +266,7 @@ final class OpenAiEditor
 
         // Keep the first model's month covered: the second opinion only spends what is above that reserve.
         $worst = EditorBudget::worstCase($second, strlen(SourceEditor::input($edited, $evidence, $context, [])) + 8000, EditorSettings::maxTokens()) ?? INF;
-        if (! EditorPriority::secondOpinionFits($worst)) {
+        if (! ($this->mandatoryVerification ? EditorBudget::allows($worst) : EditorPriority::secondOpinionFits($worst))) {
             $this->rec['second_opinion'] .= ' — skipped: budget kept for first reviews until month end';
 
             return $withoutSecond('second_opinion_budget', 'second opinion skipped to keep the month covered');
@@ -260,7 +290,7 @@ final class OpenAiEditor
         }
         [$edited, $concerns, $badFacts] = $this->applyReply($edited, $final, $evidence, $second);
 
-        return $this->conclude($edited, $concerns, $badFacts, $added, $save);
+        return $this->conclude($edited, $concerns, $badFacts, $added, $save, $evidence);
     }
 
     /**
@@ -358,11 +388,15 @@ final class OpenAiEditor
         return [$edited, $concerns, $badFacts];
     }
 
-    private function conclude(array $edited, array $concerns, bool $badFacts, array $added, bool $save): array
+    private function conclude(array $edited, array $concerns, bool $badFacts, array $added, bool $save, array $evidence): array
     {
+        if ($this->mandatoryVerification) {
+            $concerns = array_merge($concerns, VerificationProfile::findings($edited, $evidence));
+        }
         $this->rec['concerns'] = $concerns;
         $this->rec['corrected'] = Arr::only($edited, SourceEditor::FIELDS);
-        $usedSources = array_values(array_filter($added, fn ($s) => collect($this->rec['edits'])->contains('source', $s['url'])));
+        // Official sources verified in the mandatory preflight remain attached even if no edit was needed.
+        $usedSources = array_merge($this->preflightSources, array_values(array_filter($added, fn ($s) => $this->mandatoryVerification || collect($this->rec['edits'])->contains('source', $s['url']))));
         if ($concerns) {
             return $this->sendBack($edited, $badFacts ? 'invalid_corrections' : 'insufficient_evidence',
                 count($concerns) . ' factual concern(s) the editor could not settle', $save, $usedSources);
@@ -383,9 +417,14 @@ final class OpenAiEditor
     public static function compact(array $evidence, array $draft): array
     {
         $about = ($draft['headline'] ?? '') . ' ' . strip_tags((string) ($draft['body'] ?? ''));
+        $mandatory = VerificationProfile::mandatory($draft);
         $each = max(1500, min(4000, intdiv(self::EVIDENCE_CHARS, max(1, count($evidence)))));
+        if ($mandatory) {
+            $about .= ' effective date approval filing manufacture fabrication installation prohibition exceptions threshold percent or more days compliance enforcement';
+        }
 
-        return array_map(fn ($s) => ['text' => EditorResearch::passages((string) $s['text'], $about, $each)] + $s, $evidence);
+        return array_map(fn ($s) => ['text' => EditorResearch::passages((string) $s['text'], $about,
+            $mandatory && VerificationProfile::official($s) ? max(6000, $each) : $each)] + $s, $evidence);
     }
 
     /** @return array{0:?array,1:array{0:string,1:string}} [reply, [reason_code, reason]] */
@@ -406,6 +445,13 @@ final class OpenAiEditor
         }
         $input = SourceEditor::input($draft, $evidence, $context, $options);
         $system = SourceEditor::prompt($followUp, $kind !== 'compact' && EditorSettings::improvements(), $kind === 'second', $kind === 'compact');
+        $rules = VerificationProfile::guidance($draft);
+        if ($rules) {
+            $system .= "\nARTICLE-SPECIFIC MANDATORY CHECKS:\n" . implode("\n", $rules);
+        }
+        if ($this->mandatoryVerification) {
+            $system .= "\nVerify legal adoption, status, effective date, each activity's implementation deadline, scope, limitations, and exact threshold against the relevant official source, not a secondary paraphrase. On the second pass audit the entire corrected draft independently, including unchanged claims. If any material check is not supported, return a concern or hold; do not approve.";
+        }
         if ($kind === 'compact' && $slots) {
             $system .= "\nAfter fact edits, fill the separate copy fields only. Give a complete search_title (40–55 characters)"
                 . " sharing the lead subject and a search_description sentence (130–150 characters). For each options.simplify"
@@ -501,6 +547,9 @@ final class OpenAiEditor
             return $review['reason'] ?: $review['reason_code'];
         }
         if ($review['outcome'] === 'sent_back') {
+            if (! empty($review['report']['mandatory_verification']) || VerificationProfile::mandatory($review['draft'])) {
+                return $review['reason'] ?: 'Unresolved regulatory verification concern';
+            }
             foreach ($review['concerns'] as $concern) {
                 if (str_contains($concern['problem'] ?? '', 'missing direct evidence for ')
                     || empty($concern['validation_failure']) || in_array($concern['field'] ?? '', ['headline', 'excerpt'], true)) {
@@ -519,10 +568,15 @@ final class OpenAiEditor
         return null;
     }
 
+    private function remainingSearches(): int
+    {
+        return max(0, EditorSettings::maxSearches() - (int) $this->rec['searches']);
+    }
+
     private function finishSkip(array $draft, string $code, string $reason, bool $save): array
     {
         // Before any concern: the configured fallback decides (default: the local result stands).
-        $hold = EditorSettings::fallback() === 'hold' && ! in_array($code, ['not_priority'], true);
+        $hold = $this->mandatoryVerification || (EditorSettings::fallback() === 'hold' && ! in_array($code, ['not_priority'], true));
 
         return $this->finish($hold ? 'held' : 'skipped', $draft, $code, $reason, $save);
     }
@@ -559,7 +613,8 @@ final class OpenAiEditor
                 . ($code ? " ({$code})" : '') . ($reason ? " — {$reason}" : '') . sprintf(' · %d call(s), %d search(es), $%.4f', $this->rec['calls'], $this->rec['searches'], $this->rec['usd']));
         }
         $report = Arr::only($this->rec, ['outcome', 'decision', 'reason_code', 'reason', 'model', 'calls', 'searches', 'usd', 'edits', 'dropped', 'concerns', 'search_requests', 'second_opinion'])
-            + ['review_id' => $review?->id, 'at' => now()->toIso8601String()];
+            + ['review_id' => $review?->id, 'at' => now()->toIso8601String(),
+                'mandatory_verification' => $this->mandatoryVerification];
 
         if ($this->rec['calls'] > 0) {
             $report['reading_ease_before'] = SeoAnalyzer::readingEase($this->rec['original']['body'] ?? '');

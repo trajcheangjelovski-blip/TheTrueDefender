@@ -460,7 +460,7 @@ class OpenAiEditorTest extends TestCase
         $this->pages['https://www.reuters.com/a'] = $this->page('The vote was 51-49.');
         $this->replies = [function () {
             // Another worker spends the rest of the month meanwhile.
-            EditorLedgerEntry::create(['month' => EditorBudget::month(), 'stage' => 'review', 'status' => 'charged', 'charged_usd' => 8.95]);
+            EditorLedgerEntry::create(['month' => EditorBudget::month(), 'stage' => 'review', 'status' => 'charged', 'charged_usd' => 16.95]);
 
             return self::reply('needs_research', [], [self::search('farm bill tally')], [['claim' => '52-48', 'problem' => 'tally differs']]);
         }];
@@ -468,7 +468,7 @@ class OpenAiEditorTest extends TestCase
         $this->assertSame('sent_back', $r['outcome']);
         $this->assertSame('budget_exhausted', $r['reason_code']);
         $this->assertCount(1, $this->calls);
-        $this->assertLessThanOrEqual(9.0, EditorBudget::spent());
+        $this->assertLessThanOrEqual(17.0, EditorBudget::spent());
     }
 
     // 12
@@ -1021,4 +1021,52 @@ class OpenAiEditorTest extends TestCase
         $this->assertSame($body, $out['body']);
         $this->assertSame([0 => 'crossed markup', 1 => 'a correction may not add a link'], $dropped);
     }
+
+    public function test_regulatory_approval_requires_official_evidence_and_second_pass(): void
+    {
+        Setting::put('openai_editor_monthly_usd', '17');
+        Setting::put('openai_editor_improvements', '0');
+        $draft = [
+            'headline' => 'California approves engineered stone ban',
+            'excerpt' => 'The emergency regulation takes effect Feb. 15, 2027.',
+            'body' => '<p>The ban is effective Feb. 15, 2027, and applies to material containing more than 1% crystalline silica.</p>',
+        ];
+        $official = 'California board proposed emergency regulation for engineered stone. The rule covers artificial stone containing 1.0% or more crystalline silica. The manufacture and fabrication prohibition begins [INSERT EFFECTIVE DATE PLUS 60 DAYS]. Installation prohibition begins [INSERT EFFECTIVE DATE PLUS 360 DAYS]. The proposal is subject to administrative review and does not prohibit possession of existing products. The filing must identify separate implementation deadlines for each covered activity.';
+        $sources = [['name' => 'State agency', 'url' => 'https://dir.ca.gov/regulations/stone.pdf', 'text' => $official]];
+        $this->replies = [self::reply('approved'), self::reply('approved')];
+        $review = app(OpenAiEditor::class)->review(new AiClient, null, $draft, $sources);
+        $this->assertSame(2, count($this->calls));
+        $this->assertSame(1, count($this->searxRequests));
+        $this->assertSame('sent_back', $review['outcome']);
+        $this->assertNotNull(OpenAiEditor::manualReason($review));
+        $this->assertTrue($review['report']['mandatory_verification']);
+    }
+
+    public function test_regulatory_story_without_official_evidence_is_held_before_spending(): void
+    {
+        $draft = ['headline' => 'California approves engineered stone ban', 'body' => '<p>The emergency regulation takes effect Feb. 15, 2027.</p>'];
+        $review = app(OpenAiEditor::class)->review(new AiClient, null, $draft, $this->sources());
+        $this->assertSame('held', $review['outcome']);
+        $this->assertSame(0, count($this->calls));
+        $this->assertSame(1, count($this->searxRequests));
+    }
+
+    public function test_regulatory_story_with_correct_qualified_claims_passes_both_reviews(): void
+    {
+        Setting::put('openai_editor_monthly_usd', '17');
+        Setting::put('openai_editor_improvements', '0');
+        $draft = [
+            'headline' => 'California approves engineered stone regulation',
+            'excerpt' => 'The effective date awaits administrative approval.',
+            'body' => '<p>The regulation would prohibit manufacture of engineered stone containing 1% or more crystalline silica. The effective date is not yet confirmed.</p>',
+        ];
+        $sources = [['name' => 'State agency', 'url' => 'https://dir.ca.gov/regulations/stone.pdf',
+            'text' => 'California board proposed emergency regulation for engineered stone containing 1.0% or more crystalline silica. The manufacture and fabrication prohibition begins [INSERT EFFECTIVE DATE PLUS 60 DAYS]. Installation prohibition begins [INSERT EFFECTIVE DATE PLUS 360 DAYS]. Administrative approval is still required and the effective date is not yet confirmed. This rule would not prohibit existing ownership or possession of artificial stone products.']];
+        $this->replies = [self::reply('approved'), self::reply('approved')];
+        $review = app(OpenAiEditor::class)->review(new AiClient, null, $draft, $sources);
+        $this->assertSame('approved', $review['outcome']);
+        $this->assertCount(2, $this->calls);
+        $this->assertTrue($review['report']['mandatory_verification']);
+    }
+
 }

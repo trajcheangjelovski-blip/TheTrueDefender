@@ -152,6 +152,8 @@ class EditorialPipeline
         // local result stands.
         // OpenAI is the final reviewer. Never feed its decision into local rewrite or expansion.
         $review = null;
+        $requiresVerification = \App\Support\EditorSettings::enabled()
+            && \App\Support\VerificationProfile::mandatory($draft);
         try {
             $review = \App\Support\EditorSettings::enabled() && $fc['verdict'] === 'ready' && ! self::alreadyReviewed($post)
                 ? app(OpenAiEditor::class)->review($ai, $post, $draft, $sources, $fc) : null;
@@ -163,7 +165,8 @@ class EditorialPipeline
         // A paid, unusable response still ends the AI stage. The already checked
         // local draft keeps its skipped outcome, never an invented OpenAI approval.
         $finalReview = $review !== null && ($review['outcome'] !== 'skipped' || ($review['report']['usd'] ?? 0) > 0);
-        $manualReason = null;
+        $manualReason = $requiresVerification && $review === null
+            ? 'Mandatory regulatory verification was not completed' : null;
         if ($review !== null) {
             $report = $review['report'];
             $report['final_review'] = $finalReview;
@@ -185,6 +188,13 @@ class EditorialPipeline
         }
 
         $finalBody = \App\Support\SourcePolicy::nameOutlet($draft['body'], $verification);
+        // Lightweight validation of the actual final headline/excerpt/body; no extra local model call.
+        if ($requiresVerification && ! $manualReason) {
+            $findings = \App\Support\VerificationProfile::findings(array_replace($draft, ['body' => $finalBody]), $sources);
+            if ($findings) {
+                $manualReason = $findings[0]['problem'];
+            }
+        }
         // FAQs: under writer v2 they are written with the article from its finished body; otherwise they date from
         // the first quick rewrite at ingest. Either way only answers the checked body supports are kept.
         $faqs = array_key_exists('faqs', $draft) ? $draft['faqs'] : $post->faqs;

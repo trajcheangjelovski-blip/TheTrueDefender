@@ -5,7 +5,7 @@ FROM php:8.3-fpm-bookworm
 #  pdo_pgsql/pgsql -> PostgreSQL   gmp -> web-push VAPID crypto   redis -> cache/queue/session
 #  gd/intl/zip/exif/bcmath -> Filament + images + i18n   pcntl -> queue worker signals   opcache -> perf
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        git unzip ca-certificates \
+        git unzip ca-certificates poppler-utils \
         libpq-dev libzip-dev libpng-dev libjpeg62-turbo-dev libfreetype6-dev \
         libicu-dev libgmp-dev libonig-dev \
     && docker-php-ext-configure gd --with-freetype --with-jpeg \

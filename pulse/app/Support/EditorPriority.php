@@ -23,13 +23,16 @@ final class EditorPriority
     public const RESERVE_MARGIN = 1.25;
 
     /** Reasons that alone make an article a priority; the others count only when three or more apply. */
-    public const STRONG = ['breaking news', 'courts and legal', 'elections', 'sensitive allegations', 'conflicting evidence'];
+    public const STRONG = ['breaking news', 'courts and legal', 'elections', 'sensitive allegations', 'conflicting evidence', 'regulatory status'];
 
     /** @return array<int,string> why this article is sensitive (shown in the monitor) */
     public static function reasons(?Post $post, array $draft, array $fc = []): array
     {
         $text = mb_strtolower(($draft['headline'] ?? '') . ' ' . strip_tags((string) ($draft['body'] ?? '')));
         $reasons = [];
+        if (VerificationProfile::mandatory($draft)) {
+            $reasons[] = 'regulatory status';
+        }
         if ($post?->is_breaking) {
             $reasons[] = 'breaking news';
         }

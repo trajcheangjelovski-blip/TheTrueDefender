@@ -47,10 +47,10 @@ return [
         // Half-price Flex tier (slower, sometimes refused; a refusal skips the editor). Off unless the model supports it.
         'editor_flex' => (bool) env('PULSE_OPENAI_EDITOR_FLEX', false),
         // Hard monthly limit for the editor's OpenAI spend (admin setting openai_editor_monthly_usd wins).
-        'editor_monthly_usd' => (float) env('PULSE_OPENAI_EDITOR_MONTHLY_USD', 9),
+        'editor_monthly_usd' => (float) env('PULSE_OPENAI_EDITOR_MONTHLY_USD', 17),
         // Let the editor ask for up to two extra SearXNG searches (never a paid search). Off by default;
         // everything here is overridden by Admin → Settings → OpenAI Editor, which needs no restart.
-        'editor_research' => (bool) env('PULSE_OPENAI_EDITOR_RESEARCH', false),
+        'editor_research' => (bool) env('PULSE_OPENAI_EDITOR_RESEARCH', true),
         // cascade: editor_first_model reviews every article, editor_model gives a second opinion where it is unsure.
         'editor_strategy' => env('PULSE_OPENAI_EDITOR_STRATEGY', 'cascade'),
         'editor_first_model' => env('PULSE_OPENAI_EDITOR_FIRST_MODEL', 'gpt-5.4-mini'),

@@ -476,6 +476,7 @@ court terms (temporary order vs final ruling, charged vs convicted, suspect vs d
 currencies, percentages; wrong names, places, ages; quotations not in the sources or altered; unsupported
 allegations; a headline that claims more than the body; missing context that changes the meaning; sources that
 disagree; background the sources do not support; facts superseded by a newer development in the sources.
+For each article-specific verification rule in article.verification_rules, check all material claims in all fields, not just the opening. A source reporting a claim is not necessarily the authority that establishes it. If an official record contradicts secondary coverage, use the applicable current official record; if its status is unclear, qualify the claim or hold. Never treat a missing final date as proof of a particular implementation date.
 Check every occurrence of corrected titles and legal terms across all fields. Distinguish U.S. Attorney
 from district attorney. Attribute unofficial reports to the actual speakers. Preserve uncertainty and conditions.
 Never turn employee claims into agency confirmation. Quote one continuous passage, without joining excerpts
