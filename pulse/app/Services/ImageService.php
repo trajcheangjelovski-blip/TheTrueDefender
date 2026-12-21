@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Models\Setting;
+use App\Support\OpenAiRetry;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -60,20 +62,54 @@ class ImageService
             // across cards. (The caller falls back to og:image or AI.)
             $dims = @getimagesizefromstring($body);
             if (! $dims || $dims[0] < self::MIN_SOURCE_WIDTH) {
-                Log::info('Image rejected (too small: ' . ($dims[0] ?? '?') . 'px): ' . $url);
+                Log::info('Image rejected (too small: '.($dims[0] ?? '?').'px): '.$url);
 
                 return null;
             }
 
             // Compress the source photo to a lean JPEG base (variants crop from it).
             $jpeg = app(ImageProcessor::class)->process($body, false);
-            $path = 'posts/' . Str::random(24) . '.jpg';
+            $path = 'posts/'.Str::random(24).'.jpg';
             Storage::disk('public')->put($path, $jpeg);
             $this->makeVariants($path);
 
             return $path;
         } catch (\Throwable $e) {
-            Log::warning('Image download failed: ' . $e->getMessage());
+            Log::warning('Image download failed: '.$e->getMessage());
+
+            return null;
+        }
+    }
+
+    /**
+     * Store raw image bytes (e.g. a base64 image the external editorial worker
+     * generated on a local model) into public storage, with the same quality
+     * gate and per-placement variants as a downloaded source image.
+     * Returns the stored relative path or null.
+     */
+    public function storeFromBinary(?string $body): ?string
+    {
+        if (blank($body) || strlen($body) < 512 || strlen($body) > self::MAX_BYTES) {
+            return null;
+        }
+
+        $dims = @getimagesizefromstring($body);
+        if (! $dims || $dims[0] < self::MIN_SOURCE_WIDTH) {
+            Log::info('Image rejected (too small: '.($dims[0] ?? '?').'px) from binary upload.');
+
+            return null;
+        }
+
+        try {
+            $jpeg = app(ImageProcessor::class)->process($body, false);
+            $path = 'posts/'.Str::random(24).'.jpg';
+            Storage::disk('public')->put($path, $jpeg);
+            $this->makeVariants($path);
+
+            return $path;
+        } catch (\Throwable $e) {
+            Log::warning('Image store-from-binary failed: '.$e->getMessage());
+
             return null;
         }
     }
@@ -249,7 +285,7 @@ class ImageService
      */
     public function generate(string $prompt): ?string
     {
-        $key = \App\Models\Setting::get('openai_key', config('services.openai.key'));
+        $key = Setting::get('openai_key', config('services.openai.key'));
         if (blank($key)) {
             return null;
         }
@@ -257,7 +293,7 @@ class ImageService
         try {
             set_time_limit(300); // image generation is slow — never hit the 30s web cap
 
-            $model = \App\Models\Setting::get('openai_image_model', config('services.openai.image_model', 'dall-e-3'));
+            $model = Setting::get('openai_image_model', config('services.openai.image_model', 'dall-e-3'));
 
             // Widescreen output to match the site's 16:9 card crops. The two
             // model families take different parameters:
@@ -277,7 +313,7 @@ class ImageService
 
             $res = Http::withToken(trim($key))
                 ->timeout(180)
-                ->retry(2, 1000, \App\Support\OpenAiRetry::when(), throw: false)
+                ->retry(2, 1000, OpenAiRetry::when(), throw: false)
                 ->acceptJson()
                 ->post('https://api.openai.com/v1/images/generations', $params)
                 ->throw()
@@ -291,13 +327,14 @@ class ImageService
             // Store the AI original as a lean JPEG (was a ~3 MB PNG). Variants are
             // cropped from it; no watermark on the base.
             $jpeg = app(ImageProcessor::class)->process(base64_decode($b64), false);
-            $path = 'posts/' . Str::random(24) . '.jpg';
+            $path = 'posts/'.Str::random(24).'.jpg';
             Storage::disk('public')->put($path, $jpeg);
             $this->makeVariants($path);
 
             return $path;
         } catch (\Throwable $e) {
-            Log::warning('AI image generation failed: ' . $e->getMessage());
+            Log::warning('AI image generation failed: '.$e->getMessage());
+
             return null;
         }
     }
