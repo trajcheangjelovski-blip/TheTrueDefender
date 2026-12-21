@@ -3,7 +3,13 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Category;
+use App\Models\IngestSource;
+use App\Models\Post;
+use App\Models\Setting;
 use App\Services\ExternalArticlePublisher;
+use App\Support\DailyCap;
+use App\Support\QuizAvailability;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -64,8 +70,135 @@ class PublishController extends Controller
             'status' => $post->status,
             'published' => $result['published'],
             'seo_score' => $result['seo_score'],
-            'url' => $result['published'] ? url('/'.$post->slug) : null,
+            'url' => $result['published'] ? route('post.show', $post->slug) : null,
             'failures' => (object) $result['failures'],
         ], $result['published'] ? 201 : 202);
+    }
+
+    /** Today's publishing plan, so the worker self-paces (what section, publish now?). */
+    public function plan(): JsonResponse
+    {
+        $slots = DailyCap::sectionSlots();
+        $open = DailyCap::unfilledSlots();
+        $sections = [];
+        foreach ($slots as $slug => $n) {
+            $sections[$slug] = [
+                'slots' => $n,
+                'open' => $open[$slug] ?? 0,
+                'remaining' => DailyCap::remainingFor($slug, false),
+            ];
+        }
+
+        return response()->json([
+            'cap' => DailyCap::cap(),
+            'published_today' => DailyCap::publishedToday(),
+            'remaining' => DailyCap::remaining(),
+            'remaining_breaking' => DailyCap::remaining(true),
+            'pace_allows' => DailyCap::paceAllows(),
+            'next_slot' => DailyCap::nextSlotLabel(),
+            'opinion_remaining' => DailyCap::opinionRemaining(),
+            'reserves_released' => DailyCap::released(),
+            'sections' => $sections,
+        ]);
+    }
+
+    /** Recently published stories — the worker uses these to avoid re-covering an event. */
+    public function recent(Request $request): JsonResponse
+    {
+        $limit = min(100, max(1, (int) $request->query('limit', 50)));
+        $cats = Category::pluck('slug', 'id');
+
+        $posts = Post::published()
+            ->latest('published_at')
+            ->limit($limit)
+            ->get(['id', 'title', 'slug', 'source_url', 'event_key', 'category_id', 'published_at']);
+
+        return response()->json([
+            'posts' => $posts->map(fn ($p) => [
+                'id' => $p->id,
+                'title' => $p->title,
+                'slug' => $p->slug,
+                'source_url' => $p->source_url,
+                'event_key' => $p->event_key,
+                'category' => $cats[$p->category_id] ?? null,
+                'published_at' => optional($p->published_at)->toIso8601String(),
+            ])->all(),
+        ]);
+    }
+
+    /** The active news feeds configured in the admin — the worker's source list. */
+    public function sources(): JsonResponse
+    {
+        $cats = Category::pluck('slug', 'id');
+
+        $feeds = IngestSource::where('is_active', true)
+            ->get(['id', 'name', 'feed_url', 'category_id', 'auto_publish', 'ai_image', 'max_items']);
+
+        return response()->json([
+            'sources' => $feeds->map(fn ($s) => [
+                'name' => $s->name,
+                'feed_url' => $s->feed_url,
+                'category' => $cats[$s->category_id] ?? null,
+                'ai_image' => (bool) $s->ai_image,
+                'max_items' => $s->max_items,
+            ])->all(),
+        ]);
+    }
+
+    /** Recent stories a daily quiz can be built from (+ whether one already exists today). */
+    public function quizStories(): JsonResponse
+    {
+        $posts = QuizAvailability::eligiblePosts();
+
+        return response()->json([
+            'exists_today' => QuizAvailability::available(),
+            'min_stories' => QuizAvailability::MIN_STORIES,
+            'window_days' => QuizAvailability::WINDOW_DAYS,
+            'stories' => $posts->map(fn ($p) => [
+                'id' => $p->id,
+                'title' => $p->title,
+                'excerpt' => strip_tags((string) $p->excerpt),
+            ])->values()->all(),
+        ]);
+    }
+
+    /** Store today's quiz (5 questions the worker wrote from the eligible stories). */
+    public function quizStore(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'questions' => ['required', 'array', 'size:5'],
+            'questions.*.question' => ['required', 'string', 'max:300'],
+            'questions.*.options' => ['required', 'array', 'size:4'],
+            'questions.*.options.*' => ['required', 'string', 'max:200'],
+            'questions.*.answer' => ['required', 'integer', 'between:0,3'],
+            'questions.*.explain' => ['required', 'string', 'max:400'],
+            'post_ids' => ['nullable', 'array'],
+            'post_ids.*' => ['integer'],
+        ]);
+
+        $postIds = $data['post_ids'] ?? QuizAvailability::eligiblePosts()->pluck('id')->all();
+        $validIds = Post::published()->whereIn('id', $postIds)->pluck('id')->all();
+
+        if (count($validIds) < QuizAvailability::MIN_STORIES) {
+            return response()->json([
+                'error' => 'Not enough valid recent published stories to support a quiz.',
+                'have' => count($validIds),
+                'need' => QuizAvailability::MIN_STORIES,
+            ], 422);
+        }
+
+        Setting::put('daily_quiz', json_encode([
+            'version' => QuizAvailability::VERSION,
+            'date' => QuizAvailability::today(),
+            'generated_at' => now()->toIso8601String(),
+            'post_ids' => $validIds,
+            'questions' => array_values($data['questions']),
+        ]));
+
+        return response()->json([
+            'ok' => true,
+            'date' => QuizAvailability::today(),
+            'questions' => count($data['questions']),
+        ], 201);
     }
 }

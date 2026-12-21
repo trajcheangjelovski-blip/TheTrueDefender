@@ -3,7 +3,10 @@
 namespace Tests\Feature;
 
 use App\Models\Category;
+use App\Models\IngestSource;
+use App\Models\Post;
 use App\Models\Setting;
+use App\Support\QuizAvailability;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -124,5 +127,129 @@ class PublishApiTest extends TestCase
     public function test_an_unknown_category_is_rejected(): void
     {
         $this->publishRequest($this->validPayload(['category' => 'no-such-category']))->assertStatus(404);
+    }
+
+    public function test_an_opinion_column_publishes_without_a_fact_check(): void
+    {
+        $payload = $this->validPayload([
+            'category' => 'opinion',
+            'fact_checked' => false,
+        ]);
+
+        $res = $this->publishRequest($payload)->assertStatus(201);
+        $res->assertJson(['published' => true, 'status' => 'published']);
+    }
+
+    public function test_the_cap_backstop_holds_a_story_when_enabled(): void
+    {
+        Setting::put('publish_api_respect_cap', '1');
+        Setting::put('daily_publish_cap', '1');       // one news slot for the day…
+        $this->publishedPost(0);                      // …already used by this post
+
+        $res = $this->publishRequest($this->validPayload())->assertStatus(202);
+
+        $res->assertJson(['published' => false]);
+        $this->assertArrayHasKey('cap-reached', $res->json('failures'));
+    }
+
+    private function auth(): array
+    {
+        return ['Authorization' => 'Bearer test-token'];
+    }
+
+    private function publishedPost(int $i, string $categorySlug = 'us-news'): Post
+    {
+        $catId = Category::where('slug', $categorySlug)->value('id');
+
+        return Post::create([
+            'title' => "Published story number {$i}",
+            'slug' => "published-story-{$i}",
+            'excerpt' => "A short summary of story {$i} for listings and the quiz.",
+            'body' => $this->body(),
+            'category_id' => $catId,
+            'status' => 'published',
+            'published_at' => now()->subHours($i),
+            'review_status' => 'ready',
+            'source_url' => "https://example.com/story-{$i}",
+        ]);
+    }
+
+    public function test_plan_reports_the_daily_publishing_state(): void
+    {
+        Setting::put('daily_publish_cap', '10');
+
+        $this->withHeaders($this->auth())->getJson('/api/plan')
+            ->assertOk()
+            ->assertJsonStructure(['cap', 'published_today', 'remaining', 'pace_allows', 'sections']);
+    }
+
+    public function test_recent_lists_published_stories_for_dedup(): void
+    {
+        $this->publishedPost(1);
+
+        $this->withHeaders($this->auth())->getJson('/api/recent')
+            ->assertOk()
+            ->assertJsonFragment(['source_url' => 'https://example.com/story-1']);
+    }
+
+    public function test_sources_lists_active_feeds(): void
+    {
+        IngestSource::create([
+            'name' => 'Example Wire',
+            'feed_url' => 'https://example.com/feed.xml',
+            'category_id' => Category::where('slug', 'us-news')->value('id'),
+            'is_active' => true,
+        ]);
+        IngestSource::create([
+            'name' => 'Disabled Feed',
+            'feed_url' => 'https://example.com/off.xml',
+            'category_id' => Category::where('slug', 'us-news')->value('id'),
+            'is_active' => false,
+        ]);
+
+        $this->withHeaders($this->auth())->getJson('/api/sources')
+            ->assertOk()
+            ->assertJsonFragment(['name' => 'Example Wire'])
+            ->assertJsonMissing(['name' => 'Disabled Feed']);
+    }
+
+    public function test_quiz_can_be_stored_from_enough_recent_stories(): void
+    {
+        for ($i = 1; $i <= 5; $i++) {
+            $this->publishedPost($i);
+        }
+
+        $questions = [];
+        for ($i = 0; $i < 5; $i++) {
+            $questions[] = [
+                'question' => "Which story covered topic {$i}?",
+                'options' => ['Alpha', 'Bravo', 'Charlie', 'Delta'],
+                'answer' => $i % 4,
+                'explain' => "Because story {$i} said so.",
+            ];
+        }
+
+        $this->withHeaders($this->auth())
+            ->postJson('/api/quiz', ['questions' => $questions])
+            ->assertStatus(201)
+            ->assertJson(['ok' => true]);
+
+        $this->assertTrue(QuizAvailability::available());
+    }
+
+    public function test_quiz_is_rejected_without_enough_stories(): void
+    {
+        $this->publishedPost(1);
+
+        $questions = array_fill(0, 5, [
+            'question' => 'Q?',
+            'options' => ['A', 'B', 'C', 'D'],
+            'answer' => 0,
+            'explain' => 'Because.',
+        ]);
+
+        $this->withHeaders($this->auth())
+            ->postJson('/api/quiz', ['questions' => $questions])
+            ->assertStatus(422);
     }
 }

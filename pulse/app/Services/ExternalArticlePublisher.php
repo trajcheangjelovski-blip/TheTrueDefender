@@ -6,6 +6,7 @@ use App\Models\Category;
 use App\Models\Post;
 use App\Models\Setting;
 use App\Models\User;
+use App\Support\DailyCap;
 use App\Support\Publisher;
 use App\Support\PublishGate;
 use Illuminate\Support\Str;
@@ -108,6 +109,13 @@ class ExternalArticlePublisher
             $failures['low-seo'] = "SEO score {$seoScore} is below the required minimum of {$minSeo}.";
         }
 
+        // Optional daily-cap backstop (off by default — the worker self-paces via
+        // /api/plan; turn on `publish_api_respect_cap` to let the site enforce the
+        // same daily cap / section reserves / pacing the in-house pipeline uses).
+        if ((bool) Setting::get('publish_api_respect_cap', false)) {
+            $failures += $this->capFailures($post);
+        }
+
         if ($failures !== []) {
             // Held as a draft; the worker gets the reasons and can resubmit a fix.
             return ['post' => $post, 'published' => false, 'failures' => $failures, 'seo_score' => $seoScore];
@@ -116,6 +124,37 @@ class ExternalArticlePublisher
         Publisher::publish($post, $this->images, $this->booster);
 
         return ['post' => $post->fresh(), 'published' => true, 'failures' => [], 'seo_score' => $seoScore];
+    }
+
+    /**
+     * The daily-cap / pacing reasons a story can't go live right now — the same
+     * rules posts:promote-queued uses. Empty array = a slot is free.
+     *
+     * @return array<string,string>
+     */
+    private function capFailures(Post $post): array
+    {
+        $breaking = (bool) $post->is_breaking;
+
+        if (PublishGate::isOpinion($post)) {
+            return DailyCap::opinionRemaining() <= 0
+                ? ['opinion-cap' => "Today's opinion slot is already used."]
+                : [];
+        }
+
+        $slug = $post->category?->slug;
+
+        if (DailyCap::remaining($breaking) <= 0) {
+            return ['cap-reached' => 'Daily publish cap reached; held until the next day/window.'];
+        }
+        if (DailyCap::remainingFor($slug, $breaking) <= 0) {
+            return ['section-full' => "This section's slots for today are used; held until the evening release."];
+        }
+        if (! DailyCap::paceAllows($breaking)) {
+            return ['pacing' => 'Too soon for the next slot (pacing); try again shortly — see /api/plan next_slot.'];
+        }
+
+        return [];
     }
 
     private function resolveCategory(string $key): Category
@@ -178,7 +217,7 @@ class ExternalArticlePublisher
                     $post->meta_title,
                     $post->meta_description,
                     $post->focus_keyword,
-                    url('/'.$post->slug),
+                    route('post.show', $post->slug),
                     filled($post->featured_image),
                 );
                 $score = isset($result['score']) ? (int) $result['score'] : null;

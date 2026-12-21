@@ -7,5 +7,16 @@ use Illuminate\Support\Facades\Route;
 // (App\Http\Middleware\EnsurePublishToken). Base path: /api.
 Route::middleware('publish.token')->group(function () {
     Route::get('/health', [PublishController::class, 'health']);
-    Route::post('/publish', [PublishController::class, 'publish']);
+
+    // Read endpoints the worker uses to plan a run.
+    Route::get('/plan', [PublishController::class, 'plan']);         // slots / cap / pacing
+    Route::get('/recent', [PublishController::class, 'recent']);     // dedup against covered events
+    Route::get('/sources', [PublishController::class, 'sources']);   // configured news feeds
+
+    // Write.
+    Route::post('/publish', [PublishController::class, 'publish']);  // news + opinion columns
+
+    // Daily quiz.
+    Route::get('/quiz/stories', [PublishController::class, 'quizStories']);
+    Route::post('/quiz', [PublishController::class, 'quizStore']);
 });

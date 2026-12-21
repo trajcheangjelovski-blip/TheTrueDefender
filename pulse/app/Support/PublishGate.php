@@ -287,10 +287,15 @@ class PublishGate
     /** Is this an Opinion-section piece (single-author argument, not news)? */
     public static function isOpinion(Post $post): bool
     {
-        static $opinionId = null;
-        $opinionId ??= (int) \App\Models\Category::where('slug', 'opinion')->value('id');
+        // Use the loaded category when present; otherwise resolve by id. (No
+        // cross-request static memo — a long-lived process could otherwise hold
+        // a stale opinion-category id.)
+        if ($post->relationLoaded('category')) {
+            return $post->category?->slug === 'opinion';
+        }
 
-        return $opinionId && (int) $post->category_id === $opinionId;
+        return $post->category_id
+            && (int) $post->category_id === (int) \App\Models\Category::where('slug', 'opinion')->value('id');
     }
 
     /** Does this article's "Our Take" share an 8-word run with a recent "Our Take"? */
