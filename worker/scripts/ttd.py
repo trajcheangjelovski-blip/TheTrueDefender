@@ -56,6 +56,9 @@ def _request(method: str, path: str, body=None):
     req = urllib.request.Request(base + path, data=data, method=method)
     req.add_header("Authorization", f"Bearer {token}")
     req.add_header("Accept", "application/json")
+    # A default urllib UA is blocked by the site's Cloudflare WAF (error 1010);
+    # identify the worker explicitly so our own API is reachable.
+    req.add_header("User-Agent", "TheTrueDefender-Worker/1.0 (+https://thetruedefender.news)")
     if data is not None:
         req.add_header("Content-Type", "application/json")
     try:
