@@ -40,23 +40,40 @@ Pick the mode from the invocation argument: **news** (default), **opinion**, **q
 3. **Find a story.** Fetch a feed for a section with an open slot (newest first).
    Choose the freshest item that is genuine news and NOT already in `recent`.
    Skip opinion/blogs/aggregators and anything older than a day unless it is a new
-   development.
+   development. The site REJECTS non-breaking news whose newest independent source
+   is older than ~6 hours (`stale`), so prefer stories breaking within the last few
+   hours; if the freshest source is already a day old, the event is background — pick
+   another. **Category by the EVENT, not nationality:** a crime or incident in a
+   foreign country is `world` even when Americans are involved, unless the core story
+   is a US government or policy action.
 4. **Research.** Read the source article. Search the open web for the SAME event
    from **independent** outlets (wire services and established news sites first).
    You need at least **3 distinct outlets** (different domains). Capture each as
    `{name, url}` with its publish date. Establish the one event, the latest
    development and its date, confirmed facts, quotes (exact), and anything
    unverified (leave unverified claims OUT).
+   **Final freshness check before you write:** search `"<main subject> latest"` (and
+   terms like `charges`, `ruling`, `update`, `death toll`) to confirm nothing newer
+   has happened since the feed item. A developing story changes fast — arrests are
+   followed by charges; casualty counts rise; a ruling goes from pending to decided.
+   Lead with the NEWEST confirmed development and date everything before it as
+   background. If the current status can't be confirmed, state plainly what is and
+   isn't known rather than publishing a snapshot that may already be outdated.
 5. **Write.** Under the policy: lead with the latest development, date all
    background, no "the report says" single-source tells, no fabricated first-hand
    outreach, no placeholders. Length by story type (breaking shorter). Write clean
    semantic HTML paragraphs.
-6. **SEO.** Craft `meta_title`, `meta_description` (≤ 160 chars), a `focus_keyword`,
-   and 3–5 `takeaways`. Aim for an SEO score ≥ 80.
+6. **SEO.** Craft `meta_title` (≤ 60 chars), `meta_description` (120–160 chars), a
+   `focus_keyword`, and 3–5 `takeaways`. Aim for an SEO score ≥ 80. The `focus_keyword`
+   must be a SHORT 2–4-word phrase (a name, company or place) that appears VERBATIM in
+   the `meta_title` and the first paragraph; also include ≥1 inline `<a>` source link
+   and ≥1 `<h2>`. A long descriptive keyword that never appears contiguously caps the
+   score around 64.
 7. **Image.** `python worker/scripts/gen_image.py --out /tmp/ttd_img.b64 "<short editorial scene for the story, no text/logos>"`.
    If it exits non-zero (no local backend), skip the image — the site falls back to
    the source photo or the category icon.
-8. **Publish.** Build `article.json`:
+8. **Publish.** Build `article-<slug>.json` (a UNIQUE filename, never the shared
+   `article.json` — concurrent/scheduled runs overwrite that and corrupt each other):
    ```json
    {
      "title": "...", "body": "<p>...</p>", "category": "<slug from plan>",
@@ -69,7 +86,7 @@ Pick the mode from the invocation argument: **news** (default), **opinion**, **q
      "status": "publish"
    }
    ```
-   Then `python worker/scripts/ttd.py publish article.json`.
+   Then `python worker/scripts/ttd.py publish article-<slug>.json`.
 9. **React.** `201` = published (done). `202` = held as a draft; read `failures`,
    FIX the article (more sources, longer body, remove a tell, raise SEO…), and
    resubmit. At most **2** fix attempts, then stop and report what blocked it.

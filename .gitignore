@@ -3,3 +3,7 @@
 .DS_Store
 Thumbs.db
 *.log
+
+# Worker scratch output (articles are published via the API, not stored here)
+article*.json
+quiz*.json
