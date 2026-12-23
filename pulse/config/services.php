@@ -69,6 +69,17 @@ return [
         'image_model' => env('PULSE_AI_IMAGE_MODEL', 'dall-e-3'),
     ],
 
+    // External editorial worker → publish bridge. A Claude Code agent (running on
+    // an always-on machine) does the scan/research/write/fact-check/SEO work and
+    // POSTs finished articles to /api/publish with this bearer token. Leave the
+    // token blank to keep the endpoint closed (every request is rejected).
+    // min_seo (0 = off): if > 0, an article whose SEO score is below it is held as
+    // a draft instead of published, so only well-optimized stories go live.
+    'publish_api' => [
+        'token' => env('PUBLISH_API_TOKEN'),
+        'min_seo' => (int) env('PUBLISH_API_MIN_SEO', 0),
+    ],
+
     // Open-web research (find other outlets' coverage of a story and synthesize it).
     // provider: 'brave' (X-Subscription-Token) or 'google' (Programmable Search + cx).
     // Configure the key/provider in Admin → AI & Ads Settings or via env.
