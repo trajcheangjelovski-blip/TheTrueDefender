@@ -15,5 +15,5 @@ if errorlevel 1 (
 )
 
 echo ==== %DATE% %TIME% START news ==== >> "worker\logs\news.log"
-call "C:\Users\Angjelovski\AppData\Roaming\npm\claude.cmd" -p "Use the ttd-editor skill in mode: news" --dangerously-skip-permissions >> "worker\logs\news.log" 2>&1
+call "C:\Users\Angjelovski\AppData\Roaming\npm\claude.cmd" -p "Use the ttd-editor skill in mode: news" --model sonnet --dangerously-skip-permissions >> "worker\logs\news.log" 2>&1
 echo ==== %DATE% %TIME% END news (exit %ERRORLEVEL%) ==== >> "worker\logs\news.log"
