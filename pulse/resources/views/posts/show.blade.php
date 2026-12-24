@@ -243,8 +243,9 @@
     @endif
 
     {{-- Native ad (first-party, TerraGuards) before related stories — only on
-         long-enough articles, so short reads never show a second native ad. --}}
-    @if($post->reading_minutes >= 5)
+         long-enough articles (longer than the ~3-min median), so short reads
+         never show a second native ad. --}}
+    @if($post->reading_minutes >= 4)
       <div class="section" style="padding-top:0">
         @include('partials.native-ad', ['placement' => 'article_pre_related'])
       </div>
