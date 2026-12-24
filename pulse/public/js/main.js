@@ -563,6 +563,7 @@ function initNativeAds() {
 
   // Click: record then let the link navigate normally (opens in a new tab).
   document.addEventListener('click', e => {
+    if (e.target.closest('[data-float-close]')) return; // closing the float ad isn't a click-through
     const ad = e.target.closest('[data-native-ad]');
     if (!ad) return;
     const c = parseInt(ad.getAttribute('data-nad'), 10);
@@ -594,6 +595,46 @@ function initNativeAds() {
   window.addEventListener('pagehide', flush);
 }
 
+// ── Floating native ad: reveal after 20s or 40% scroll, once per session,
+//    and remember dismissal across page navigation. Impression/click tracking
+//    is handled by initNativeAds (placement "floating"). ──
+function initFloatingAd() {
+  const el = document.getElementById('floatAd');
+  if (!el) return;
+  const KEY = 'ttd_float_ad_seen'; // set once it has appeared this session
+  try { if (sessionStorage.getItem(KEY) === '1') { el.remove(); return; } } catch (_) {}
+
+  let done = false;
+  const cleanup = () => {
+    clearTimeout(timer);
+    window.removeEventListener('scroll', onScroll);
+  };
+  const show = () => {
+    if (done) return;
+    done = true;
+    cleanup();
+    el.hidden = false;
+    requestAnimationFrame(() => el.classList.add('is-visible'));
+    try { sessionStorage.setItem(KEY, '1'); } catch (_) {}
+  };
+  const dismiss = () => {
+    el.classList.remove('is-visible');
+    try { sessionStorage.setItem(KEY, '1'); } catch (_) {}
+    setTimeout(() => el.remove(), 320);
+  };
+  const onScroll = () => {
+    const max = document.documentElement.scrollHeight - window.innerHeight;
+    if (max > 0 && window.scrollY / max >= 0.4) show();
+  };
+  const timer = setTimeout(show, 20000);
+  window.addEventListener('scroll', onScroll, { passive: true });
+  el.querySelector('[data-float-close]')?.addEventListener('click', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    dismiss();
+  });
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   // Content (slider, category sections, shop) is now server-rendered by Laravel.
   initBgFx();
@@ -608,6 +649,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initInstallPrompt();
   initEngagementTracking();
   initNativeAds();
+  initFloatingAd();
   // Newsletter subscribe is handled by audience.js (real backend).
 
   // Register the service worker on load (after the critical render) so the site

@@ -107,6 +107,9 @@
   @include('partials.footer')
   @include('partials.consent')
 
+  {{-- Floating native ad (first-party, TerraGuards) — revealed by main.js. --}}
+  @include('partials.native-ad-float')
+
   {{-- PWA install nudge (subtle bottom bar; shown once, after cookies handled) --}}
   <div class="install-banner" id="installBanner" hidden>
     <span class="install-text">📱 Add TheTrueDefender to your home screen for one-tap access.</span>

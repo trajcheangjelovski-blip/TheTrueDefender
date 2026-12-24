@@ -33,10 +33,16 @@ class NativeCreative extends Model
     public static function imageCatalog(): array
     {
         return [
-            'ads/terraguards/briefing-poster.jpg' => ['label' => 'Exhausted man, 3:14 AM', 'w' => 1920, 'h' => 1080],
+            // Emotional / relatable (frames from the official promo video, captions cropped)
+            'ads/terraguards/awake-314.jpg' => ['label' => 'Man awake at 3:14 AM (with clock)', 'w' => 1000, 'h' => 625],
+            'ads/terraguards/awake-closeup.jpg' => ['label' => "Awake, can't sleep (close-up)", 'w' => 1000, 'h' => 625],
+            'ads/terraguards/face-in-hands.jpg' => ['label' => 'Exhausted, face in hands', 'w' => 1000, 'h' => 625],
+            'ads/terraguards/hands-to-face.jpg' => ['label' => 'Struggling to sleep (hands to face)', 'w' => 1000, 'h' => 625],
+            'ads/terraguards/briefing-poster.jpg' => ['label' => 'Exhausted man, 3:14 AM (wide)', 'w' => 1920, 'h' => 1080],
+            // Product / tech-focused
+            'ads/terraguards/nightstand-top.webp' => ['label' => 'Device on nightstand (top)', 'w' => 1000, 'h' => 1000],
+            'ads/terraguards/coil-closeup.webp' => ['label' => 'Copper coil close-up', 'w' => 1000, 'h' => 1000],
             'ads/terraguards/nightstand.webp' => ['label' => 'Device on nightstand', 'w' => 960, 'h' => 1200],
-            'ads/terraguards/nightstand-top.webp' => ['label' => 'Nightstand, top view', 'w' => 1200, 'h' => 1200],
-            'ads/terraguards/coil-closeup.webp' => ['label' => 'Copper coil close-up', 'w' => 1200, 'h' => 1200],
             'ads/terraguards/display-closeup.webp' => ['label' => 'Live frequency display', 'w' => 1000, 'h' => 1000],
             'ads/terraguards/desk-40hz.webp' => ['label' => 'Device on desk (40 Hz)', 'w' => 1200, 'h' => 900],
             'ads/terraguards/box-open.webp' => ['label' => 'Open box / what\'s included', 'w' => 1254, 'h' => 1254],

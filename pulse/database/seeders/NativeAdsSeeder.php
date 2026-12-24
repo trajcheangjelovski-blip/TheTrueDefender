@@ -31,69 +31,78 @@ class NativeAdsSeeder extends Seeder
             ],
         );
 
+        $watch = 'https://officialterraguards.com/#watch';
+        $how = 'https://officialterraguards.com/#how';
+
+        // Emotional image → matched headline. Video-focused CTAs link to #watch.
         $creatives = [
             [
                 'label' => 'awake-314',
                 'headline' => 'Awake at 3:14 AM Again?',
-                'description' => "A tired body with a switched-on mind at 3 AM. People are putting a small, silent 7.83 Hz device on their nightstands — here's why.",
-                'cta_label' => 'See How It Works',
-                'image_path' => 'ads/terraguards/briefing-poster.jpg',
+                'description' => 'Discover an unusual approach to your nighttime routine.',
+                'cta_label' => 'Watch the Video',
+                'image_path' => 'ads/terraguards/awake-314.jpg',
+                'destination_url' => $watch,
             ],
             [
                 'label' => '8-hours-exhausted',
                 'headline' => '8 Hours in Bed and Still Exhausted?',
-                'description' => "Eight hours in bed, yet you wake up feeling like you slept four. Meet TerraGuards — a silent bedside device tuned to Earth's natural 7.83 Hz rhythm.",
-                'cta_label' => 'Discover More',
-                'image_path' => 'ads/terraguards/nightstand.webp',
+                'description' => 'Eight hours down and still running on empty? See the 3½-minute briefing.',
+                'cta_label' => 'Watch the Video',
+                'image_path' => 'ads/terraguards/face-in-hands.jpg',
+                'destination_url' => $watch,
             ],
             [
                 'label' => 'tired-day-awake-night',
                 'headline' => 'Tired All Day, Wide Awake at Night?',
-                'description' => "No app. No sound. Just a small instrument on your nightstand that recreates the Earth's natural 7.83 Hz rhythm modern homes block out.",
-                'cta_label' => 'Find Out More',
-                'image_path' => 'ads/terraguards/nightstand-top.webp',
+                'description' => 'A tired body with a switched-on mind at night? Watch the short briefing.',
+                'cta_label' => 'Watch the Video',
+                'image_path' => 'ads/terraguards/hands-to-face.jpg',
+                'destination_url' => $watch,
             ],
             [
                 'label' => 'over-40-sleep',
                 'headline' => 'Over 40 and Struggling to Sleep?',
-                'description' => "Sleep changes as we get older. TerraGuards is a silent 7.83 Hz bedside device — and every order includes a free \"Sleep After 40\" guide.",
-                'cta_label' => 'Discover More',
-                'image_path' => 'ads/terraguards/nightstand.webp',
-            ],
-            [
-                'label' => 'why-783hz',
-                'headline' => 'Why Is This Bedside Device Tuned to 7.83 Hz?',
-                'description' => "7.83 Hz is the Earth's natural Schumann resonance. A planar copper coil recreates it as a real magnetic field — silent, with a live frequency display.",
-                'cta_label' => 'See How It Works',
-                'image_path' => 'ads/terraguards/coil-closeup.webp',
+                'description' => 'Sleep changes after 40. See the quiet bedside device people are trying.',
+                'cta_label' => 'Find Out More',
+                'image_path' => 'ads/terraguards/awake-closeup.jpg',
             ],
             [
                 'label' => 'unusual-device-nightstands',
                 'headline' => 'What Is This Unusual Device Doing on Nightstands?',
-                'description' => "A small, silent instrument tuned to 7.83 Hz. No app, no Wi-Fi, no sound — it just plugs in with USB-C and runs all night.",
-                'cta_label' => 'Find Out More',
-                'image_path' => 'ads/terraguards/display-closeup.webp',
+                'description' => 'A small, silent 7.83 Hz instrument. No app, no sound — just plug it in.',
+                'cta_label' => 'See How It Works',
+                'image_path' => 'ads/terraguards/nightstand-top.webp',
+                'destination_url' => $how,
             ],
             [
-                'label' => 'no-apps-no-sound',
-                'headline' => 'No Apps. No Sound. What Does This Device Actually Do?',
-                'description' => "No app, no Wi-Fi, 0 dB silent — with a physical field detector included so you can verify what it's doing yourself.",
-                'cta_label' => 'Watch the Video',
-                'image_path' => 'ads/terraguards/box-open.webp',
-                'destination_url' => 'https://officialterraguards.com/#watch',
+                'label' => 'why-783hz',
+                'headline' => 'Why Is This Bedside Device Tuned to 7.83 Hz?',
+                'description' => "7.83 Hz is the Earth's natural Schumann resonance. See how it works.",
+                'cta_label' => 'See How It Works',
+                'image_path' => 'ads/terraguards/coil-closeup.webp',
+                'destination_url' => $how,
             ],
         ];
 
         foreach ($creatives as $i => $c) {
             NativeCreative::updateOrCreate(
                 ['campaign_id' => $campaign->id, 'label' => $c['label']],
-                array_merge($c, [
+                array_merge([
                     'is_enabled' => true,
                     'weight' => 1,
                     'sort' => $i,
                     'utm_content' => $c['label'],
-                ]),
+                    'destination_url' => null,
+                ], $c),
             );
         }
+
+        // Retire any creative not in the current set (e.g. an older variant) —
+        // disabled, not deleted, so its stats survive and it can be re-enabled.
+        $labels = array_column($creatives, 'label');
+        NativeCreative::where('campaign_id', $campaign->id)
+            ->whereNotIn('label', $labels)
+            ->update(['is_enabled' => false]);
     }
 }

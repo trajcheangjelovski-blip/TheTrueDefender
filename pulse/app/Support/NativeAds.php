@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Models\NativeCampaign;
 use App\Models\NativeCreative;
 use Illuminate\Support\Collection;
 
@@ -70,6 +71,22 @@ class NativeAds
     public static function available(): bool
     {
         return self::pool()->isNotEmpty();
+    }
+
+    /**
+     * Choose a creative for the floating (bottom-right) unit — only when an
+     * enabled campaign has the floating ad switched on. Returns null otherwise.
+     * Rendered after page content, so it naturally avoids repeating an in-page
+     * creative (pick() excludes ones already shown this request).
+     */
+    public static function pickFloating(): ?NativeCreative
+    {
+        $allowed = NativeCampaign::query()
+            ->where('is_enabled', true)
+            ->where('floating_enabled', true)
+            ->exists();
+
+        return $allowed ? self::pick('floating') : null;
     }
 
     /**

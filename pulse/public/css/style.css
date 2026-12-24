@@ -2400,15 +2400,16 @@ img { max-width: 100%; display: block; }
 }
 .native-ad__headline {
   font-family: var(--font-head);
-  font-weight: 800;
-  font-size: 1.28rem;
-  line-height: 1.22;
-  color: var(--text);
+  font-weight: 900;
+  font-size: 1.5rem;
+  line-height: 1.16;
+  letter-spacing: -0.01em;
+  color: #fff;
 }
 .native-ad__desc {
-  font-size: 0.92rem;
+  font-size: 0.98rem;
   line-height: 1.5;
-  color: var(--text-dim);
+  color: #c7cddd;
 }
 .native-ad__cta {
   display: inline-flex;
@@ -2443,6 +2444,67 @@ img { max-width: 100%; display: block; }
   .native-ad { margin: 26px 0; }
   .native-ad__link { flex-direction: column; gap: 0; }
   .native-ad__media { flex-basis: auto; max-width: none; width: 100%; aspect-ratio: 16 / 9; }
-  .native-ad__body { padding: 16px 18px 20px; }
-  .native-ad__headline { font-size: 1.22rem; }
+  .native-ad__body { padding: 18px 18px 22px; gap: 8px; }
+  .native-ad__headline { font-size: 1.4rem; line-height: 1.18; }
+  .native-ad__desc { font-size: 1rem; }
+  .native-ad__cta { padding: 11px 18px; font-size: 0.92rem; }
+}
+
+/* ───────────────────────────────────────────────────────────
+   Floating native ad (first-party, TerraGuards) — bottom-right card
+   on desktop, compact dismissible bottom banner on mobile.
+   Revealed by main.js (20s or 40% scroll); gentle slide-in only.
+   ─────────────────────────────────────────────────────────── */
+.float-ad {
+  position: fixed; right: 20px; bottom: 20px; z-index: 150;
+  width: 340px; max-width: calc(100vw - 32px);
+  background: var(--bg-2); border: 1px solid var(--border);
+  border-radius: 16px; overflow: hidden;
+  box-shadow: 0 20px 50px -12px rgba(0, 0, 0, 0.72);
+  opacity: 0; transform: translateY(16px);
+  transition: opacity 0.35s ease, transform 0.35s ease;
+}
+.float-ad[hidden] { display: none; }
+.float-ad.is-visible { opacity: 1; transform: none; }
+.float-ad__close {
+  position: absolute; top: 8px; right: 8px; z-index: 2;
+  width: 28px; height: 28px; border-radius: 50%;
+  background: rgba(7, 8, 15, 0.72); border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #fff; font-size: 18px; line-height: 1; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+}
+.float-ad__close:hover { background: rgba(7, 8, 15, 0.95); }
+.float-ad__link { display: block; text-decoration: none; color: var(--text); }
+.float-ad__media { position: relative; display: block; aspect-ratio: 16 / 9; background: var(--bg-2); }
+.float-ad__img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.float-ad__badge {
+  position: absolute; top: 8px; left: 8px;
+  font-size: 0.58rem; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;
+  color: #fff; background: rgba(7, 8, 15, 0.78); border: 1px solid rgba(255, 255, 255, 0.16);
+  padding: 2px 7px; border-radius: 5px;
+}
+.float-ad__body { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px 16px; }
+.float-ad__sponsor { font-size: 0.58rem; letter-spacing: 0.2em; text-transform: uppercase; color: var(--text-dim); }
+.float-ad__headline { font-family: var(--font-head); font-weight: 900; font-size: 1.14rem; line-height: 1.18; color: #fff; }
+.float-ad__cta {
+  display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; margin-top: 2px;
+  font-weight: 700; font-size: 0.82rem; color: #fff;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  padding: 8px 14px; border-radius: 999px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .float-ad { transition: opacity 0.2s ease; transform: none; }
+}
+/* Mobile: compact dismissible bottom banner (image + headline, whole bar tappable) */
+@media (max-width: 640px) {
+  .float-ad { right: 8px; left: 8px; bottom: 8px; width: auto; border-radius: 14px; }
+  .float-ad__link { display: flex; align-items: center; gap: 12px; padding-right: 42px; }
+  .float-ad__media { flex: 0 0 82px; width: 82px; aspect-ratio: 1 / 1; }
+  .float-ad__body { padding: 8px 4px 8px 0; gap: 3px; }
+  .float-ad__headline {
+    font-size: 0.98rem; line-height: 1.15;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .float-ad__cta { display: none; }
+  .float-ad__close { top: 50%; transform: translateY(-50%); right: 8px; }
 }

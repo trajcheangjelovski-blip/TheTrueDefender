@@ -8,11 +8,11 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class NativeCampaign extends Model
 {
     protected $fillable = [
-        'name', 'slug', 'is_enabled', 'destination_url',
+        'name', 'slug', 'is_enabled', 'floating_enabled', 'destination_url',
         'utm_source', 'utm_medium', 'utm_campaign', 'sponsor_label',
     ];
 
-    protected $casts = ['is_enabled' => 'boolean'];
+    protected $casts = ['is_enabled' => 'boolean', 'floating_enabled' => 'boolean'];
 
     public function creatives(): HasMany
     {

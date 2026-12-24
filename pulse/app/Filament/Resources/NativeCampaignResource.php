@@ -37,6 +37,11 @@ class NativeCampaignResource extends Resource
                     ->helperText('Master switch — off hides every creative in this campaign everywhere.')
                     ->default(true),
 
+                Forms\Components\Toggle::make('floating_enabled')
+                    ->label('Show floating ad')
+                    ->helperText('The bottom-right floating ad (appears after 20s or 40% scroll). Independent of the in-article ads.')
+                    ->default(true),
+
                 Forms\Components\TextInput::make('name')
                     ->required()
                     ->live(onBlur: true)
@@ -76,6 +81,7 @@ class NativeCampaignResource extends Resource
             ->columns([
                 Tables\Columns\TextColumn::make('name')->weight('bold')->searchable(),
                 Tables\Columns\IconColumn::make('is_enabled')->boolean()->label('Live'),
+                Tables\Columns\IconColumn::make('floating_enabled')->boolean()->label('Floating'),
                 Tables\Columns\TextColumn::make('creatives_count')->counts('creatives')->label('Creatives'),
                 Tables\Columns\TextColumn::make('impressions')->label('Impr.')->numeric(),
                 Tables\Columns\TextColumn::make('clicks')->numeric(),
@@ -90,6 +96,11 @@ class NativeCampaignResource extends Resource
                     ->icon(fn (NativeCampaign $r) => $r->is_enabled ? 'heroicon-m-pause' : 'heroicon-m-play')
                     ->color(fn (NativeCampaign $r) => $r->is_enabled ? 'warning' : 'success')
                     ->action(fn (NativeCampaign $r) => $r->update(['is_enabled' => ! $r->is_enabled])),
+                Tables\Actions\Action::make('toggleFloating')
+                    ->label(fn (NativeCampaign $r) => $r->floating_enabled ? 'Hide floating' : 'Show floating')
+                    ->icon('heroicon-m-arrows-pointing-out')
+                    ->color('gray')
+                    ->action(fn (NativeCampaign $r) => $r->update(['floating_enabled' => ! $r->floating_enabled])),
                 Tables\Actions\EditAction::make(),
             ]);
     }
