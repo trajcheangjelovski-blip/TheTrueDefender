@@ -20,6 +20,7 @@ TTD = r"worker\scripts\ttd.py"
 UA = "TheTrueDefender-Worker/1.0 (+https://thetruedefender.news)"
 MAX_ITEMS_PER_FEED = 10
 MAX_AGE_DAYS = 2
+COOLDOWN_MINUTES = 15  # at most one new post per this many minutes (throttle)
 
 
 def run_ttd(args):
@@ -57,6 +58,16 @@ def feed_items(xml):
     return out
 
 
+def parse_iso(s):
+    if not s:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
 def is_recent(pubdate):
     if not pubdate:
         return True  # undated -> don't exclude
@@ -72,10 +83,26 @@ def is_recent(pubdate):
 def main():
     try:
         sources = run_ttd(["sources"]).get("sources", [])
-        published = {norm(p.get("source_url")) for p in run_ttd(["recent", "--limit", "200"]).get("posts", [])}
+        recent_posts = run_ttd(["recent", "--limit", "200"]).get("posts", [])
     except Exception as e:
         print(f"CHECK_ERROR {e}")
         return 1  # fail closed: skip the cycle rather than spam the writer
+
+    # Throttle: at most one new post per COOLDOWN_MINUTES. The poller still runs
+    # every few minutes so breaking news is found fast, but we do NOT launch the
+    # (expensive) Claude writer until the gap since the most recent published post
+    # has passed. This is the main cost + volume control.
+    newest = max(
+        (dt for p in recent_posts if (dt := parse_iso(p.get("published_at")))),
+        default=None,
+    )
+    if newest is not None:
+        age_min = (datetime.now(timezone.utc) - newest).total_seconds() / 60
+        if age_min < COOLDOWN_MINUTES:
+            print(f"COOLDOWN last post {age_min:.1f}m ago (limit {COOLDOWN_MINUTES}m)")
+            return 1
+
+    published = {norm(p.get("source_url")) for p in recent_posts}
 
     for s in sources:
         try:
