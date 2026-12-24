@@ -56,9 +56,16 @@ def _request(method: str, path: str, body=None):
     req = urllib.request.Request(base + path, data=data, method=method)
     req.add_header("Authorization", f"Bearer {token}")
     req.add_header("Accept", "application/json")
-    # A default urllib UA is blocked by the site's Cloudflare WAF (error 1010);
-    # identify the worker explicitly so our own API is reachable.
-    req.add_header("User-Agent", "TheTrueDefender-Worker/1.0 (+https://thetruedefender.news)")
+    # Browser-like User-Agent: Cloudflare now returns Error 1010 ("browser
+    # signature banned") to both the default Python-urllib UA and the old
+    # "TheTrueDefender-Worker/1.0" UA. A real browser UA string gets the worker's
+    # API calls through the edge. If Cloudflare ever blocks on TLS/JA3 fingerprint
+    # instead, this is not enough and the fix is a WAF allow rule for /api/*.
+    req.add_header(
+        "User-Agent",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    )
     if data is not None:
         req.add_header("Content-Type", "application/json")
     try:
