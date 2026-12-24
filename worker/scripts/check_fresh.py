@@ -21,7 +21,7 @@ UA = "TheTrueDefender-Worker/1.0 (+https://thetruedefender.news)"
 MAX_ITEMS_PER_FEED = 10
 MAX_AGE_DAYS = 2
 COOLDOWN_MINUTES = 15  # at most one new post per this many minutes (rate throttle)
-DAILY_POST_CAP = 15    # stop launching the writer after this many news posts today (0 = no cap)
+DAILY_POST_CAP = 0     # no daily ceiling: post once per COOLDOWN_MINUTES whenever news is fresh (0 = no cap)
 
 
 def run_ttd(args):
