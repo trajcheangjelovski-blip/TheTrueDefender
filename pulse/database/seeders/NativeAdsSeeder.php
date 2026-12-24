@@ -31,10 +31,12 @@ class NativeAdsSeeder extends Seeder
             ],
         );
 
-        $watch = 'https://officialterraguards.com/#watch';
-        $how = 'https://officialterraguards.com/#how';
+        // TerraGuards tracked short links (/go/<slug>) — the redirect handles
+        // attribution and the landing section, so the ads point at them bare.
+        $video = 'https://officialterraguards.com/go/thetruedefender';      // → the video
+        $home = 'https://officialterraguards.com/go/thetruedefender-ad2';   // → the homepage
 
-        // Emotional image → matched headline. Video-focused CTAs link to #watch.
+        // Emotional image → matched headline. Video CTAs use the video link.
         $creatives = [
             [
                 'label' => 'awake-314',
@@ -42,7 +44,7 @@ class NativeAdsSeeder extends Seeder
                 'description' => 'Discover an unusual approach to your nighttime routine.',
                 'cta_label' => 'Watch the Video',
                 'image_path' => 'ads/terraguards/awake-314.jpg',
-                'destination_url' => $watch,
+                'destination_url' => $video,
             ],
             [
                 'label' => '8-hours-exhausted',
@@ -50,7 +52,7 @@ class NativeAdsSeeder extends Seeder
                 'description' => 'Eight hours down and still running on empty? See the 3½-minute briefing.',
                 'cta_label' => 'Watch the Video',
                 'image_path' => 'ads/terraguards/face-in-hands.jpg',
-                'destination_url' => $watch,
+                'destination_url' => $video,
             ],
             [
                 'label' => 'tired-day-awake-night',
@@ -58,7 +60,7 @@ class NativeAdsSeeder extends Seeder
                 'description' => 'A tired body with a switched-on mind at night? Watch the short briefing.',
                 'cta_label' => 'Watch the Video',
                 'image_path' => 'ads/terraguards/hands-to-face.jpg',
-                'destination_url' => $watch,
+                'destination_url' => $video,
             ],
             [
                 'label' => 'over-40-sleep',
@@ -66,6 +68,7 @@ class NativeAdsSeeder extends Seeder
                 'description' => 'Sleep changes after 40. See the quiet bedside device people are trying.',
                 'cta_label' => 'Find Out More',
                 'image_path' => 'ads/terraguards/awake-closeup.jpg',
+                'destination_url' => $home,
             ],
             [
                 'label' => 'unusual-device-nightstands',
@@ -73,7 +76,7 @@ class NativeAdsSeeder extends Seeder
                 'description' => 'A small, silent 7.83 Hz instrument. No app, no sound — just plug it in.',
                 'cta_label' => 'See How It Works',
                 'image_path' => 'ads/terraguards/nightstand-top.webp',
-                'destination_url' => $how,
+                'destination_url' => $home,
             ],
             [
                 'label' => 'why-783hz',
@@ -81,7 +84,7 @@ class NativeAdsSeeder extends Seeder
                 'description' => "7.83 Hz is the Earth's natural Schumann resonance. See how it works.",
                 'cta_label' => 'See How It Works',
                 'image_path' => 'ads/terraguards/coil-closeup.webp',
-                'destination_url' => $how,
+                'destination_url' => $home,
             ],
         ];
 

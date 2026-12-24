@@ -99,6 +99,13 @@ class NativeCreative extends Model
             return '#';
         }
 
+        // TerraGuards tracked short links (/go/<slug>) carry their own
+        // attribution and 302-redirect, stripping any utm_* we add — so use
+        // them verbatim. Our per-creative/placement tracking is separate.
+        if (preg_match('#/go/[A-Za-z0-9/_.\-]+#', $base)) {
+            return $base;
+        }
+
         $content = $this->utmContent();
         if ($placement) {
             $content .= '__' . $placement;
