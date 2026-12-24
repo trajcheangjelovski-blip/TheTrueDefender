@@ -20,7 +20,8 @@ TTD = r"worker\scripts\ttd.py"
 UA = "TheTrueDefender-Worker/1.0 (+https://thetruedefender.news)"
 MAX_ITEMS_PER_FEED = 10
 MAX_AGE_DAYS = 2
-COOLDOWN_MINUTES = 15  # at most one new post per this many minutes (throttle)
+COOLDOWN_MINUTES = 15  # at most one new post per this many minutes (rate throttle)
+DAILY_POST_CAP = 15    # stop launching the writer after this many news posts today (0 = no cap)
 
 
 def run_ttd(args):
@@ -87,6 +88,20 @@ def main():
     except Exception as e:
         print(f"CHECK_ERROR {e}")
         return 1  # fail closed: skip the cycle rather than spam the writer
+
+    # Daily cap: stop spending the writer once the day's news quota is met. Uses
+    # the site's own count (/api/plan published_today), which is the New York
+    # editorial day — the same window the site's daily cap uses. This is the main
+    # control against burning through the account; the writer never launches once
+    # the cap is reached, so no credits are spent until the next editorial day.
+    if DAILY_POST_CAP > 0:
+        try:
+            published_today = run_ttd(["plan"]).get("published_today")
+        except Exception:
+            published_today = None
+        if isinstance(published_today, int) and published_today >= DAILY_POST_CAP:
+            print(f"DAILYCAP {published_today}/{DAILY_POST_CAP} posts today - done")
+            return 1
 
     # Throttle: at most one new post per COOLDOWN_MINUTES. The poller still runs
     # every few minutes so breaking news is found fast, but we do NOT launch the
