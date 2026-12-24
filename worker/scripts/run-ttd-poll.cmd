@@ -11,7 +11,7 @@ if not exist "worker\logs" mkdir "worker\logs"
 
 "%PYEXE%" "worker\scripts\check_fresh.py" >> "worker\logs\news.log" 2>&1
 if errorlevel 1 (
-  echo ==== %DATE% %TIME% skipped (no fresh story or within 15-min throttle) ==== >> "worker\logs\news.log"
+  echo ==== %DATE% %TIME% skipped - no fresh story or within 15-min throttle ==== >> "worker\logs\news.log"
   exit /b 0
 )
 
