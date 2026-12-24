@@ -545,6 +545,55 @@ function initEngagementTracking() {
   window.addEventListener('pagehide', flush);
 }
 
+// ── First-party native ad tracking (TerraGuards) — impressions + clicks ──
+// Mirrors the headline tracker above but keyed on creative id + placement.
+function initNativeAds() {
+  const token = document.querySelector('meta[name="csrf-token"]')?.content;
+  if (!token) return;
+  const ads = document.querySelectorAll('[data-native-ad]');
+  if (!ads.length) return;
+
+  const send = (url, body) => {
+    fetch(url, {
+      method: 'POST', keepalive: true,
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token, 'X-Requested-With': 'XMLHttpRequest' },
+      body: JSON.stringify(body),
+    }).catch(() => {});
+  };
+
+  // Click: record then let the link navigate normally (opens in a new tab).
+  document.addEventListener('click', e => {
+    const ad = e.target.closest('[data-native-ad]');
+    if (!ad) return;
+    const c = parseInt(ad.getAttribute('data-nad'), 10);
+    const p = ad.getAttribute('data-nad-placement') || '';
+    if (c) send('/track/native-click', { c, p });
+  }, true);
+
+  // Impressions: count each native ad once when it scrolls into view.
+  if (!('IntersectionObserver' in window)) return;
+  const seen = new Set(), pending = [];
+  let timer = null;
+  const flush = () => {
+    if (!pending.length) return;
+    send('/track/native-impressions', { items: pending.splice(0, pending.length) });
+  };
+  const io = new IntersectionObserver(entries => {
+    entries.forEach(en => {
+      if (!en.isIntersecting) return;
+      const ad = en.target;
+      const c = parseInt(ad.getAttribute('data-nad'), 10);
+      const p = ad.getAttribute('data-nad-placement') || '';
+      const key = c + '|' + p;
+      if (c && !seen.has(key)) { seen.add(key); pending.push({ c, p }); }
+      io.unobserve(ad);
+    });
+    clearTimeout(timer); timer = setTimeout(flush, 1000);
+  }, { threshold: 0.5 });
+  ads.forEach(a => io.observe(a));
+  window.addEventListener('pagehide', flush);
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   // Content (slider, category sections, shop) is now server-rendered by Laravel.
   initBgFx();
@@ -558,6 +607,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initTicker();
   initInstallPrompt();
   initEngagementTracking();
+  initNativeAds();
   // Newsletter subscribe is handled by audience.js (real backend).
 
   // Register the service worker on load (after the critical render) so the site

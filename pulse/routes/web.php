@@ -56,6 +56,11 @@ Route::post('/track/click', [\App\Http\Controllers\TrackController::class, 'clic
 Route::post('/track/impressions', [\App\Http\Controllers\TrackController::class, 'impressions'])->name('track.impressions');
 Route::post('/track/heartbeat', [\App\Http\Controllers\TrackController::class, 'heartbeat'])
     ->middleware('throttle:30,1')->name('track.heartbeat');
+// First-party native advertising (TerraGuards). Distinct from AdSense.
+Route::post('/track/native-impressions', [\App\Http\Controllers\TrackController::class, 'nativeImpressions'])
+    ->middleware('throttle:60,1')->name('track.native.impressions');
+Route::post('/track/native-click', [\App\Http\Controllers\TrackController::class, 'nativeClick'])
+    ->middleware('throttle:60,1')->name('track.native.click');
 Route::get('/newsletter/unsubscribe/{subscriber}', [PageController::class, 'unsubscribe'])
     ->name('newsletter.unsubscribe')->middleware('signed');
 Route::get('/{slug}', [PageController::class, 'show'])

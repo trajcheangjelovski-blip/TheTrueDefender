@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\ClickEvent;
+use App\Models\NativeAdStat;
+use App\Models\NativeCreative;
 use App\Models\Post;
 use App\Models\StatDaily;
 use App\Models\Visit;
@@ -102,5 +104,61 @@ class TrackController extends Controller
         }
 
         return response()->noContent();
+    }
+
+    /** First-party native ad scrolled into view — one impression per creative+placement. */
+    public function nativeImpressions(Request $request)
+    {
+        if (BotDetector::isBot($request)) {
+            return response()->noContent();
+        }
+
+        $items = collect((array) $request->input('items', []))
+            ->map(fn ($i) => [
+                'c' => (int) ($i['c'] ?? 0),
+                'p' => mb_substr((string) ($i['p'] ?? ''), 0, 64),
+            ])
+            ->filter(fn ($i) => $i['c'] > 0 && $i['p'] !== '')
+            ->unique(fn ($i) => $i['c'] . '|' . $i['p'])
+            ->take(30);
+
+        foreach ($items as $i) {
+            $this->bumpNative($i['c'], $i['p'], 'impressions');
+        }
+
+        return response()->noContent();
+    }
+
+    /** First-party native ad clicked — record a click for creative + placement CTR. */
+    public function nativeClick(Request $request)
+    {
+        if (BotDetector::isBot($request)) {
+            return response()->noContent();
+        }
+
+        $id = (int) $request->input('c', 0);
+        $placement = mb_substr((string) $request->input('p', ''), 0, 64);
+        if ($id > 0 && $placement !== '') {
+            $this->bumpNative($id, $placement, 'clicks');
+        }
+
+        return response()->noContent();
+    }
+
+    /** Increment a counter on the creative total and its per-placement stat row. */
+    private function bumpNative(int $creativeId, string $placement, string $column): void
+    {
+        $creative = NativeCreative::find($creativeId);
+        if (! $creative) {
+            return;
+        }
+
+        $creative->increment($column);
+
+        $stat = NativeAdStat::firstOrCreate(
+            ['creative_id' => $creativeId, 'placement' => $placement],
+            ['impressions' => 0, 'clicks' => 0],
+        );
+        $stat->increment($column);
     }
 }

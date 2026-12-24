@@ -84,6 +84,11 @@
     @endif
   </section>
 
+  {{-- Native ad (first-party, TerraGuards) — below the featured slider. --}}
+  <div class="section" style="padding-top:0;padding-bottom:0">
+    @include('partials.native-ad', ['placement' => 'home_below_slider'])
+  </div>
+
   {{-- SEO intro: short, keyword-bearing site description. Gives the homepage real
        indexable copy — the focus keyword in the first paragraph + a heading — that a
        pure headline grid otherwise lacks. --}}
@@ -214,6 +219,12 @@
   <main id="categorySections">
     @foreach($sections as $section)
       @include('partials.category', ['cat' => $section['cat'], 'posts' => $section['posts']])
+      {{-- Native ad between major news categories (after the first section). --}}
+      @if($loop->iteration === 1 && ! $loop->last)
+        <div class="section" style="padding-top:0;padding-bottom:0">
+          @include('partials.native-ad', ['placement' => 'home_between_categories'])
+        </div>
+      @endif
     @endforeach
   </main>
 
