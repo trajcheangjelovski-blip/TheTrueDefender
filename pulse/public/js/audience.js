@@ -176,6 +176,7 @@
     // (respects a multi-day cooldown, never stacks on the push bar). Email leads;
     // the push bar still handles readers who prefer alerts.
     (function autoInvite() {
+      return; // Popups disabled by request — the Morning Brief modal no longer auto-opens. The header "Subscribe" button still opens it on demand.
       if (isSubscribed()) return;                       // already captured → never nag
       // Never auto-open the modal over an article being read — that interruption
       // (especially on mobile) is exactly what hurts readability. Article pages
@@ -362,6 +363,7 @@
 
     let shown = false;
     const reveal = () => {
+      return; // Popups disabled by request — the push opt-in bar never auto-appears.
       if (shown || !eligible()) return;
       // Centralized coordination: never stack on another interruptive prompt.
       if (window.ttd && !window.ttd.prompts.canShow('pushBar', 7)) return;

@@ -488,6 +488,7 @@
 
   // Returning-visitor welcome — honest count of new stories since last visit.
   function initReturnWelcome(prevTs) {
+    return; // Popups disabled by request — the "welcome back" bar no longer auto-appears.
     var bar = document.getElementById('returnWelcome');
     if (!bar || !prevTs) return; // first-ever visit → nothing to say
     var el = document.getElementById('ttdRecentTimes');
