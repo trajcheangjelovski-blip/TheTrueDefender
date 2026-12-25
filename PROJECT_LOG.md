@@ -9,7 +9,7 @@ project root as reference only — they are **not** the running site.
 
 ## Current status
 
-**LIVE in production at https://thetruedefender.news** (Hetzner CX33, `204.168.153.231`, Dockerized, auto-HTTPS via Caddy). A custom, self-hosted news portal + shop:
+**LIVE in production at https://thetruedefender.news** (Hetzner CAX31/ARM, Helsinki, `2.29.212.139`, Dockerized, auto-HTTPS via Caddy; SSH `root@2.29.212.139`). _(The old CX33 `204.168.153.231` is decommissioned — no longer serves the site; do not use it.)_ A custom, self-hosted news portal + shop:
 - Stack: **Laravel 13 + Filament v3 admin**, PostgreSQL + Redis, Dockerized (SQLite in local dev).
 - Public site (dark 3D design) + admin; **Stripe embedded card checkout**; subscribers + web push; AI news ingest (OpenAI, deep-rewrite + thin-content gate + AI-tell sanitizer); daily poll/quiz/opinions; hook CTR learning; Google Discover sitemaps; affiliate program.
 - Content: 357 published articles, all ≥400 words (median 505). Deploy: `git pull` on `/opt/ttd` + `docker compose restart app` (restart only for PHP/Blade; static CSS/JS are cache-busted). **Never restart `app` while a background `docker compose exec` job (expand/ingest) runs.**
