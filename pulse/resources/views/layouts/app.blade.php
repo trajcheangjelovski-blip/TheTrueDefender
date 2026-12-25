@@ -16,6 +16,7 @@
 
   @php
     $gaId = \App\Models\Setting::get('ga_measurement_id', 'G-7SSS8SELE3');
+    $gtmId = \App\Models\Setting::get('gtm_container_id', 'GTM-NL4XXLG5');
     $adsClient = \App\Models\Setting::get('adsense_client', config('services.adsense.client'));
   @endphp
   @php
@@ -25,7 +26,7 @@
   {{-- Optional analytics and advertising are loaded by consent.js, only when permitted.
        Where prior consent is required (EEA/UK/CH or unknown region) nothing optional loads or stores
        anything until the CMP reports consent. --}}
-  <script>window.TTD_CONSENT = {!! json_encode(['required' => $consentRequired, 'ga' => (string) $gaId, 'ads' => (string) $adsClient], JSON_UNESCAPED_SLASHES) !!};</script>
+  <script>window.TTD_CONSENT = {!! json_encode(['required' => $consentRequired, 'ga' => (string) $gaId, 'gtm' => (string) $gtmId, 'ads' => (string) $adsClient], JSON_UNESCAPED_SLASHES) !!};</script>
   @if($fcPub)
     {{-- Google Privacy & messaging (Funding Choices), Google's certified CMP. The message shown is configured
          in the AdSense account (Privacy & messaging); until one is published here, no message appears. --}}
