@@ -26,6 +26,7 @@
   var adsReleased = !required;
   var analyticsCbs = [];
   var gaLoaded = false;
+  var gtmLoaded = false;
   var adsLoaded = false;
 
   window.dataLayer = window.dataLayer || [];
@@ -44,6 +45,18 @@
     window.gtag('config', cfg.ga);
   }
 
+  // Google Tag Manager container — loaded on the SAME consent terms as analytics
+  // above (nothing fires until the CMP reports consent in required regions).
+  function loadGtm() {
+    if (gtmLoaded || !cfg.gtm) return;
+    gtmLoaded = true;
+    window.dataLayer.push({ 'gtm.start': Date.now(), event: 'gtm.js' });
+    var g = document.createElement('script');
+    g.async = true;
+    g.src = 'https://www.googletagmanager.com/gtm.js?id=' + encodeURIComponent(cfg.gtm);
+    document.head.appendChild(g);
+  }
+
   function setAnalytics(on) {
     on = !!on;
     var changed = on !== analyticsOn;
@@ -51,6 +64,7 @@
     if (on) {
       window.gtag('consent', 'update', { analytics_storage: 'granted' });
       loadGa();
+      loadGtm();
       analyticsCbs.splice(0).forEach(function (fn) { try { fn(); } catch (_) {} });
     } else if (changed) {
       window.gtag('consent', 'update', { analytics_storage: 'denied' });
@@ -143,6 +157,7 @@
     listenTcf();
   } else {
     loadGa();
+    loadGtm();
     scheduleAds();
   }
 })();
